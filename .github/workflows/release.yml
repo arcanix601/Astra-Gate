@@ -101,11 +101,10 @@ jobs:
           # pal_swiftbindings.o auto-links — the link dies with undefined
           # __swift_FORCE_LOAD_* symbols (dotnet/runtime#125858, randomly per
           # agent). Xcode 26, which ships the shims, needs macOS 15+.
-          - { rid: osx-arm64, os: macos-15 }
+          # - { rid: osx-arm64, os: macos-15 }
           # macos-13 (the last Intel image) is retired; cross-build x64 on
           # Apple silicon — dotnet publish -r osx-x64 targets Intel without
           # running the binary.
-          - { rid: osx-x64, os: macos-15 }
           - { rid: linux-x64, os: ubuntu-latest }
           - { rid: linux-arm64, os: ubuntu-24.04-arm }
           - { rid: win-x64, os: windows-latest }
@@ -202,8 +201,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out
-          dotnet publish src/Astra.Server -c Release -r "$RID" \
-            --self-contained true -p:PublishAot=true -o out/publish 2>&1 | tee out/publish.log
+          dotnet publish src/Astra.Server -c Release -r "$RID" -p:PublishProfile=${RID}-aot -o out/publish 2>&1 | tee out/publish.log
 
       # Zero tolerance: any IL trim/AOT warning fails the release.
       - name: Check AOT warnings

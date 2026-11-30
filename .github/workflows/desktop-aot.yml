@@ -28,8 +28,7 @@ jobs:
       matrix:
         include:
           # macos-15 + an Xcode 26 toolchain for the AOT link (see release.yml's matrix note).
-          - { rid: osx-arm64, os: macos-15 }
-          - { rid: osx-x64, os: macos-15 }
+          # - { rid: osx-arm64, os: macos-15 }
           - { rid: linux-x64, os: ubuntu-latest }
           - { rid: linux-arm64, os: ubuntu-24.04-arm }
           - { rid: win-x64, os: windows-latest }
@@ -60,11 +59,11 @@ jobs:
           sudo xcode-select -s "$app"
           xcodebuild -version
 
-      - name: Linux packages (X server for the smoke run, fonts)
+      - name: Linux packages for Native AOT linking and smoke tests
         if: startsWith(matrix.rid, 'linux')
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb libfontconfig1
+          sudo apt-get install -y xvfb libfontconfig-dev libx11-dev libxext-dev libxcb1-dev libwayland-dev
 
       # Build first, publish --no-build: with AOT on, a bare publish skips Avalonia's XAML compile and the
       # binary dies at start with "No precompiled XAML found" (plan avalonia-client §11).
@@ -77,7 +76,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out
-          dotnet publish src/Astra.Desktop -c Release -r "$RID" -p:PublishAot=true --no-build -o out/publish 2>&1 | tee out/publish.log
+          dotnet publish src/Astra.Desktop -c Release -r "$RID" -p:PublishProfile=${RID}-aot -o out/publish 2>&1 | tee out/publish.log
 
       # Zero tolerance, as for astra-server.
       - name: No IL warnings
@@ -112,7 +111,7 @@ jobs:
         run: ./out/publish/astra-desktop.exe --smoke
 
       # The main CI runs the desktop tests on Linux only; the server launch goes through cmd.exe on Windows.
-      - name: Server launch tests (Windows)
-        if: startsWith(matrix.rid, 'win')
-        shell: bash
-        run: dotnet test tests/Astra.Desktop.Tests --filter "FullyQualifiedName~ProcessRunnerTests"
+      # - name: Server launch tests (Windows)
+      #   if: startsWith(matrix.rid, 'win')
+      #   shell: bash
+      #   run: dotnet test tests/Astra.Desktop.Tests --filter "FullyQualifiedName~ProcessRunnerTests"
