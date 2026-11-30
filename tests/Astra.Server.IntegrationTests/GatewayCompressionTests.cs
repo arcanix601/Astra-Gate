@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -51,10 +52,12 @@ public class GatewayCompressionTests
 
     private static async Task<HttpResponseMessage> PostZstdAsync(GatewayFixture gw, string json)
     {
-        using var zstd = new ZstdSharp.Compressor();
+        using var ms = new MemoryStream();
+        using var zstd = new ZstandardStream(ms, CompressionLevel.Fastest);
+        await zstd.WriteAsync(Encoding.UTF8.GetBytes(json));
         using var request = new HttpRequestMessage(HttpMethod.Post, "/v1/responses")
         {
-            Content = new ByteArrayContent(zstd.Wrap(Encoding.UTF8.GetBytes(json)).ToArray()),
+            Content = new ByteArrayContent(ms.GetBuffer(), 0, checked((int)ms.Length)),
         };
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         request.Content.Headers.ContentEncoding.Add("zstd");
@@ -62,10 +65,12 @@ public class GatewayCompressionTests
         return await gw.Host.Client.SendAsync(request);
     }
 
-    private static string Unzstd(byte[] data)
+    private static async ValueTask<string> UnzstdAsync(byte[] data)
     {
-        using var zstd = new ZstdSharp.Decompressor();
-        return Encoding.UTF8.GetString(zstd.Unwrap(data));
+        using var ms = new MemoryStream();
+        using var zstd = new ZstandardStream(ms, CompressionMode.Decompress);
+        await zstd.WriteAsync(data);
+        return Encoding.UTF8.GetString(ms.GetBuffer(), 0, checked((int)ms.Length));
     }
 
     [Fact]
@@ -77,7 +82,7 @@ public class GatewayCompressionTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var (encoding, bytes) = Assert.Single(upstream.Requests);
         Assert.Equal("zstd", encoding);
-        Assert.Equal("hi", JsonNode.Parse(Unzstd(bytes))!["input"]![0]!["content"]![0]!["text"]!.GetValue<string>());
+        Assert.Equal("hi", JsonNode.Parse(await UnzstdAsync(bytes))!["input"]![0]!["content"]![0]!["text"]!.GetValue<string>());
     }
 
     [Fact]

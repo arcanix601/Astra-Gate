@@ -43,25 +43,10 @@ public static class UpstreamCompression
     /// <summary>The body compressed with <paramref name="coding"/> (zstd at codex-cli's level 3, the rest at Fastest).</summary>
     public static byte[] Compress(ReadOnlySpan<byte> body, string coding)
     {
-        if (coding == "zstd")
-        {
-            using var zstd = new ZstdSharp.Compressor(3);
-            // Wrap(body) allocates the worst-case size even for highly compressible prompts. Only
-            // the exact compressed bytes need to survive across account retries.
-            var scratch = ArrayPool<byte>.Shared.Rent(ZstdSharp.Compressor.GetCompressBound(body.Length));
-            try
-            {
-                var written = zstd.Wrap(body, scratch.AsSpan());
-                return scratch.AsSpan(0, written).ToArray();
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(scratch);
-            }
-        }
         using var output = new MemoryStream();
         using (Stream encoder = coding switch
         {
+            "zstd" => new ZstandardStream(output, CompressionLevel.Fastest, leaveOpen: true),
             "gzip" => new GZipStream(output, CompressionLevel.Fastest, leaveOpen: true),
             "br" => new BrotliStream(output, CompressionLevel.Fastest, leaveOpen: true),
             // HTTP's "deflate" is the zlib format (RFC 9110 §8.4.1.2).

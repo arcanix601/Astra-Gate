@@ -68,24 +68,17 @@ public sealed class RelayBodyTests
     {
         foreach (var codec in encoding.Split(", ", StringSplitOptions.TrimEntries))
         {
-            if (codec == "zstd")
-            {
-                using var compressor = new ZstdSharp.Compressor();
-                bytes = compressor.Wrap(bytes).ToArray();
-            }
-            else
-            {
-                using var target = new MemoryStream();
-                using (Stream encoder = codec switch
-                {
-                    "gzip" => new GZipStream(target, CompressionLevel.Fastest, leaveOpen: true),
-                    "br" => new BrotliStream(target, CompressionLevel.Fastest, leaveOpen: true),
-                    "deflate" => new ZLibStream(target, CompressionLevel.Fastest, leaveOpen: true),
-                    "raw-deflate" => new DeflateStream(target, CompressionLevel.Fastest, leaveOpen: true),
-                    _ => throw new ArgumentOutOfRangeException(nameof(encoding)),
-                }) encoder.Write(bytes);
-                bytes = target.ToArray();
-            }
+            using var target = new MemoryStream();
+            using (Stream encoder = codec switch
+                   {
+                       "zstd" => new ZstandardStream(target, CompressionLevel.Fastest, leaveOpen: true),
+                       "gzip" => new GZipStream(target, CompressionLevel.Fastest, leaveOpen: true),
+                       "br" => new BrotliStream(target, CompressionLevel.Fastest, leaveOpen: true),
+                       "deflate" => new ZLibStream(target, CompressionLevel.Fastest, leaveOpen: true),
+                       "raw-deflate" => new DeflateStream(target, CompressionLevel.Fastest, leaveOpen: true),
+                       _ => throw new ArgumentOutOfRangeException(nameof(encoding)),
+                   }) encoder.Write(bytes);
+            bytes = target.ToArray();
         }
         var content = new ByteArrayContent(bytes);
         foreach (var codec in encoding.Replace("raw-deflate", "deflate", StringComparison.Ordinal).Split(", "))

@@ -62,7 +62,7 @@ public static class ClientOptions
     [
         new(SupportsWebsockets, "bool", "false", "config"),
         new(ContextWindow, "int", "", "config", ["128000", "200000", "256000", "272000", "400000", "512000", "1000000"]),
-        new(AutoCompactTokenLimit, "int", "", "config", ["100000", "160000", "200000", "240000", "350000", "450000", "800000", "900000"]),
+        new(AutoCompactTokenLimit, "int", "", "config", ["100000", "160000", "200000", "240000", "300000", "350000", "450000", "800000", "900000"]),
         new(ReasoningEffort, "enum", "default", "config", ["default", "minimal", "low", "medium", "high", "xhigh"]),
         new(ReasoningSummary, "enum", "default", "config", ["default", "auto", "concise", "detailed", "none"]),
         new(ModelVerbosity, "enum", "default", "config", ["default", "low", "medium", "high"]),

@@ -20,14 +20,10 @@ public class RequestBodyTests
 
     private static byte[] Compress(byte[] data, string coding)
     {
-        if (coding == "zstd")
-        {
-            using var zstd = new ZstdSharp.Compressor();
-            return zstd.Wrap(data).ToArray();
-        }
         using var output = new MemoryStream();
         using (Stream z = coding switch
         {
+            "zstd" => new ZstandardStream(output, CompressionLevel.Fastest, leaveOpen: true),
             "gzip" => new GZipStream(output, CompressionLevel.Fastest, leaveOpen: true),
             "br" => new BrotliStream(output, CompressionLevel.Fastest, leaveOpen: true),
             "deflate" => new ZLibStream(output, CompressionLevel.Fastest, leaveOpen: true),
