@@ -14,7 +14,7 @@ import { SyncPanel } from './SyncPanel';
 export function BackupSyncSettings() {
   const { t } = useI18n();
   const auth = useAuthStatus();
-  const localOnly = auth.data?.required === true;
+  const localOnly = auth.data?.required === true && auth.data?.hostAdmin !== true;
   const [autoName, setAutoName] = useState<string | null>(null);
 
   return (

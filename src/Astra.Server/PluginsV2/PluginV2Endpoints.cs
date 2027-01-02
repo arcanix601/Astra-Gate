@@ -49,7 +49,7 @@ public static class PluginV2Endpoints
             Results.Ok(new PluginV2CommandResultDto(await v2.CommandAsync(id, command, body?.Args, ct))));
         // a dev plugin's tests, in the sandbox (astra plugin test): runs the folder's code, so this machine only
         g.MapPost("/{id}/test", async (string id, PluginV2Service v2, HttpContext ctx, CancellationToken ct) =>
-            Astra.Gateway.Http.RequestOrigin.IsLocal(ctx) ? Results.Ok(await v2.TestAsync(id, ct)) : throw new AdminApiException(403, "plugin tests run from this machine only"));
+            Astra.Server.Security.HostAdminOrigin.IsAllowed(ctx) ? Results.Ok(await v2.TestAsync(id, ct)) : throw new AdminApiException(403, "plugin tests run from this machine only"));
         g.MapPost("/{id}/rollback", (string id, PluginV2Service v2) => Results.Ok(v2.Rollback(id).ToDto()));
         g.MapGet("/{id}/assets/{**path}", async (string id, string path, PluginV2Service v2, HttpContext ctx, CancellationToken ct) =>
         {

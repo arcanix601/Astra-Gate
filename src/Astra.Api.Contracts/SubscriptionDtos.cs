@@ -74,23 +74,28 @@ public sealed record ProviderAccountDto(
     /// <summary>Claude bridge accounts only: the <c>claude</c> sign-in's config directory (empty = the program's default one).</summary>
     string? ClaudeConfigDir = null,
     /// <summary>The account's own warm-up setting (<c>extra.warmup</c>: mode, times, weekdays) and the last one made; null = it follows the global one.</summary>
-    JsonNode? Warmup = null);
+    JsonNode? Warmup = null,
+    /// <summary>The account's own RPM override (<c>extra.rpm_limit</c>): null = follow provider default, 0 = unlimited, &gt; 0 = requests per minute.</summary>
+    int? RpmLimit = null);
 
-/// <summary>PATCH body for one account; omitted fields keep their value. <c>httpProxy</c> "" clears the account's proxy.</summary>
-public sealed record AccountPatch(bool? Enabled, string? DisplayName, string? HttpProxy = null);
+/// <summary>
+/// PATCH body for one account; omitted fields keep their value. <c>httpProxy</c> "" clears the account's proxy;
+/// <c>rpmLimit</c> sets a per-account RPM override (0 = unlimited, &gt; 0 = cap) and <c>clearRpmLimit</c> removes it so the account follows the provider default.
+/// </summary>
+public sealed record AccountPatch(bool? Enabled, string? DisplayName, string? HttpProxy = null, int? RpmLimit = null, bool? ClearRpmLimit = null);
 
 /// <summary>New failover order (account ids, first = tried first).</summary>
 public sealed record AccountOrder(List<string> Ids);
 
 /// <summary>
 /// Subscription policy of a provider: who may use it (<c>claude-code-only</c> | <c>any</c>), how accounts switch
-/// (<c>manual</c> | <c>failover</c> | <c>balanced</c>), whether <see cref="ClaudeSubscription"/> marks the family whose client policy
-/// applies by default, and whether non-Claude-Code callers present a Claude Code identity (mimic).
+/// (<c>manual</c> | <c>failover</c> | <c>balanced</c> | <c>smart</c> | <c>pace</c> | <c>usage</c>), whether <see cref="ClaudeSubscription"/> marks the family whose client policy
+/// applies by default, whether non-Claude-Code callers present a Claude Code identity (mimic), and the default per-account RPM cap (0 = unlimited; defaults to 50 for subscription providers).
 /// </summary>
-public sealed record SubscriptionPolicyDto(string ClientPolicy, string SwitchMode, bool ClaudeSubscription, bool MimicClaudeCode);
+public sealed record SubscriptionPolicyDto(string ClientPolicy, string SwitchMode, bool ClaudeSubscription, bool MimicClaudeCode, int AccountRpmLimit = 0);
 
 /// <summary>PUT body for the subscription policy; omitted fields keep their value.</summary>
-public sealed record SubscriptionPolicyPatch(string? ClientPolicy, string? SwitchMode, bool? MimicClaudeCode);
+public sealed record SubscriptionPolicyPatch(string? ClientPolicy, string? SwitchMode, bool? MimicClaudeCode, int? AccountRpmLimit = null);
 
 /// <summary>Authorization-code (PKCE) login start; the UI opens <see cref="AuthorizeUrl"/>.</summary>
 public sealed record LoginModeDto(string Mode, string State, string AuthorizeUrl);

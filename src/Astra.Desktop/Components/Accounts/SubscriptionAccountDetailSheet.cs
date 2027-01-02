@@ -27,15 +27,19 @@ internal sealed class SubscriptionAccountDetailSheet : Sheet
     private readonly TextBlock _usageHint = AccountsUi.Note("");
     private readonly Input _name = new();
     private readonly Input _proxy = new();
+    private readonly Input _rpm = new();
     private readonly ArcButton _saveName;
     private readonly ArcButton _saveProxy;
+    private readonly ArcButton _saveRpm;
     private readonly TextBlock _proxyHint;
+    private readonly TextBlock _rpmHint;
     private readonly Border _usageCard;
     private readonly TextBlock _usageTitle;
     private readonly TextBlock _identityTitle;
     private string? _shownId;
     private string? _savedName;
     private string? _savedProxy;
+    private int? _savedRpm;
     private string? _saving;
     private string _signature = "";
 
@@ -47,12 +51,16 @@ internal sealed class SubscriptionAccountDetailSheet : Sheet
         _name.Label = Loc.T("providers.accounts.detail.name");
         _proxy.Label = Loc.T("providers.accounts.detail.proxy");
         _proxy.Token(Avalonia.Controls.Primitives.TemplatedControl.FontFamilyProperty, ArcDesignTokenKind.MonoFontFamily);
+        _rpm.Label = Loc.T("providers.accounts.detail.rpm");
         _saveName = AccountsUi.Button(Loc.T("common.save"), () => _ = SaveNameAsync(), size: ControlSize.Medium);
         _saveProxy = AccountsUi.Button(Loc.T("common.save"), () => _ = SaveProxyAsync(), size: ControlSize.Medium);
-        _saveName.VerticalAlignment = _saveProxy.VerticalAlignment = VerticalAlignment.Bottom;
+        _saveRpm = AccountsUi.Button(Loc.T("common.save"), () => _ = SaveRpmAsync(), size: ControlSize.Medium);
+        _saveName.VerticalAlignment = _saveProxy.VerticalAlignment = _saveRpm.VerticalAlignment = VerticalAlignment.Bottom;
         _name.TextChanged += (_, _) => Buttons();
         _proxy.TextChanged += (_, _) => Buttons();
+        _rpm.TextChanged += (_, _) => Buttons();
         _proxyHint = AccountsUi.Note("");
+        _rpmHint = AccountsUi.Note("");
 
         _usageTitle = AccountsUi.Heading("");
         _usageCard = AccountsUi.Card(_usage, new Thickness(12, 8));
@@ -60,7 +68,7 @@ internal sealed class SubscriptionAccountDetailSheet : Sheet
         var identity = new StackPanel
         {
             Spacing = 8,
-            Children = { _identityTitle, InputRow(_name, _saveName), InputRow(_proxy, _saveProxy), _proxyHint },
+            Children = { _identityTitle, InputRow(_name, _saveName), InputRow(_proxy, _saveProxy), _proxyHint, InputRow(_rpm, _saveRpm), _rpmHint },
         };
         var usage = new StackPanel { Spacing = 8, Children = { _usageTitle, _usageCard, _usageHint } };
         Content = new StackPanel { Spacing = 16, Children = { _top, usage, identity, _bottom } };
@@ -86,7 +94,8 @@ internal sealed class SubscriptionAccountDetailSheet : Sheet
             return;
         }
         // A poll that changed nothing about the account only moves the usage numbers.
-        var signature = string.Join('|', Astra.Core.Json.SerializeApi(a), _model.DetailIndex, Loc.Language);
+        var defaultRpm = _model.Policy.Data?.AccountRpmLimit ?? 0;
+        var signature = string.Join('|', Astra.Core.Json.SerializeApi(a), _model.DetailIndex, defaultRpm, Loc.Language);
         if (signature == _signature && IsOpen)
         {
             RefreshUsage();
@@ -96,9 +105,11 @@ internal sealed class SubscriptionAccountDetailSheet : Sheet
         var fresh = a.Id != _shownId;
         if (fresh || a.DisplayName != _savedName) _name.Text = a.DisplayName ?? "";
         if (fresh || a.HttpProxy != _savedProxy) _proxy.Text = a.HttpProxy ?? "";
+        if (fresh || a.RpmLimit != _savedRpm) _rpm.Text = a.RpmLimit?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "";
         _shownId = a.Id;
         _savedName = a.DisplayName;
         _savedProxy = a.HttpProxy;
+        _savedRpm = a.RpmLimit;
         Fill(a);
         if (!IsOpen) IsOpen = true;
     }
@@ -122,6 +133,7 @@ internal sealed class SubscriptionAccountDetailSheet : Sheet
         var isKey = AccountRules.IsKey(a);
         var isCodex = _model.IsCodex;
         var fallback = string.IsNullOrEmpty(_model.Provider.HttpProxy) ? Loc.T("providers.accounts.proxyFallbackSystem") : _model.Provider.HttpProxy!;
+        var rpmFallback = AccountRules.RpmFallbackText(_model.Policy.Data?.AccountRpmLimit ?? 0);
 
         Title = AccountRules.TitleOf(a);
         Description = string.Join(" · ", new[] { a.Plan, AccountRules.KindText(a) }.Where(s => !string.IsNullOrEmpty(s)));
@@ -131,7 +143,9 @@ internal sealed class SubscriptionAccountDetailSheet : Sheet
         _proxy.Label = Loc.T("providers.accounts.detail.proxy");
         _proxy.Placeholder = fallback;
         _proxyHint.Text = Loc.T("providers.accounts.detail.proxyHint", ("fallback", fallback));
-        _saveName.Content = _saveProxy.Content = Loc.T("common.save");
+        _rpm.Label = Loc.T("providers.accounts.detail.rpm");
+        _rpm.Placeholder = Loc.T("providers.accounts.detail.rpmPlaceholder", ("fallback", rpmFallback));
+        _saveName.Content = _saveProxy.Content = _saveRpm.Content = Loc.T("common.save");
         RefreshUsage();
         Buttons();
 
@@ -199,6 +213,13 @@ internal sealed class SubscriptionAccountDetailSheet : Sheet
         _saveName.IsLoading = _saving == "name";
         _saveProxy.IsEnabled = a is not null && (_proxy.Text ?? "").Trim() != (a.HttpProxy ?? "") && _saving is null;
         _saveProxy.IsLoading = _saving == "proxy";
+        var rpmOk = AccountRules.TryParseRpm(_rpm.Text, out var parsedRpm);
+        var rpmFallback = AccountRules.RpmFallbackText(_model.Policy.Data?.AccountRpmLimit ?? 0);
+        _rpmHint.Text = rpmOk
+            ? Loc.T("providers.accounts.detail.rpmHint", ("fallback", rpmFallback))
+            : Loc.T("providers.subscription.policy.rpmInvalid");
+        _saveRpm.IsEnabled = a is not null && rpmOk && parsedRpm != a.RpmLimit && _saving is null;
+        _saveRpm.IsLoading = _saving == "rpm";
     }
 
     private async Task SaveNameAsync()
@@ -217,6 +238,16 @@ internal sealed class SubscriptionAccountDetailSheet : Sheet
         _saving = "proxy";
         Buttons();
         await _model.SaveProxyAsync(a, _proxy.Text ?? "");
+        _saving = null;
+        Buttons();
+    }
+
+    private async Task SaveRpmAsync()
+    {
+        if (_model.Detail is not { } a || !AccountRules.TryParseRpm(_rpm.Text, out var rpm)) return;
+        _saving = "rpm";
+        Buttons();
+        await _model.SaveRpmLimitAsync(a, rpm);
         _saving = null;
         Buttons();
     }

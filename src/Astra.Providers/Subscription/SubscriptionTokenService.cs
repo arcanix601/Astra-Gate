@@ -63,9 +63,11 @@ public sealed class SubscriptionTokenService(
         }
         if (config.Style is not ("zcode" or "zcli") || (string.IsNullOrWhiteSpace(config.BusinessLoginUrl) && config.BizHost.Length == 0))
             return (accessToken, refreshToken, null, _clock.GetUtcNow().AddHours(1));
-        var jwt = await Client.ZcodeApiCredentialAsync(config, accessToken, ct);
-        return (jwt, refreshToken, ExpiresInSeconds(jwt, _clock.GetUtcNow()) ?? CredentialLifetimeSeconds(config),
-            JwtExpiresAt(jwt, _clock.GetUtcNow()) ?? _clock.GetUtcNow().AddSeconds(CredentialLifetimeSeconds(config)));
+        var cred = await Client.ZcodeApiCredentialWithExpiryAsync(config, accessToken, ct);
+        var now = _clock.GetUtcNow();
+        var credExpiresAt = cred.ExpiresAt ?? JwtExpiresAt(cred.Token, now) ?? now.AddSeconds(CredentialLifetimeSeconds(config));
+        var expiresIn = (int)Math.Max(60, (credExpiresAt - now).TotalSeconds);
+        return (cred.Token, refreshToken, expiresIn, credExpiresAt);
     }
 
     /// <summary>
@@ -123,12 +125,14 @@ public sealed class SubscriptionTokenService(
             {
                 try
                 {
-                    var apiToken = await Client.ZcodeApiCredentialAsync(config, refreshToken, ct);
+                    var cred = await Client.ZcodeApiCredentialWithExpiryAsync(config, refreshToken, ct);
+                    var now = _clock.GetUtcNow();
+                    var expiresAt = cred.ExpiresAt ?? JwtExpiresAt(cred.Token, now) ?? now.AddSeconds(CredentialLifetimeSeconds(config));
                     await accounts.UpdateTokensAsync(
                         current.Id,
-                        protector.Protect(apiToken),
+                        protector.Protect(cred.Token),
                         current.RefreshTokenEnc,
-                        JwtExpiresAt(apiToken, _clock.GetUtcNow()) ?? _clock.GetUtcNow().AddSeconds(CredentialLifetimeSeconds(config)),
+                        expiresAt,
                         ct);
                     return await accounts.GetAsync(current.Id, ct) ?? current;
                 }

@@ -439,4 +439,104 @@ public class AccountSchedulerTests
         using (var resumed = scheduler.PickForImages("p", accounts)!)
             Assert.Equal("a", resumed.AccountId);
     }
+
+    [Fact]
+    public void Effective_Rpm_Limit_Defaults_To_50_For_Subscriptions_And_Unlimited_For_Others_With_Account_Overrides()
+    {
+        var copilot = new Provider { Id = "p-sub", TemplateId = "github-copilot-subscription", AuthScheme = AuthSchemes.OAuthSubscription };
+        var plugin = new Provider { Id = "p-plg", AuthScheme = AuthSchemes.Plugin };
+        var keyPool = new Provider { Id = "p-key", AuthScheme = AuthSchemes.Bearer, Settings = new System.Text.Json.Nodes.JsonObject { [Provider.KeyPoolKey] = true } };
+        var plain = Account("a1", 0);
+
+        Assert.Equal(ProviderAccount.DefaultSubscriptionRpm, SubscriptionSupport.AccountRpmLimitOf(copilot));
+        Assert.Equal(50, SubscriptionSupport.EffectiveRpmLimit(copilot, plain));
+        Assert.Equal(0, SubscriptionSupport.AccountRpmLimitOf(plugin));
+        Assert.Null(SubscriptionSupport.EffectiveRpmLimit(plugin, plain));
+        Assert.Equal(0, SubscriptionSupport.AccountRpmLimitOf(keyPool));
+        Assert.Null(SubscriptionSupport.EffectiveRpmLimit(keyPool, plain));
+
+        // Account override: 0 disables RPM cap even on a subscription provider; positive sets custom cap.
+        var unlimited = Account("a2", 1, a => a.Extra[ProviderAccount.RpmLimitExtraKey] = 0);
+        var custom = Account("a3", 2, a => a.Extra[ProviderAccount.RpmLimitExtraKey] = 12);
+        Assert.Null(SubscriptionSupport.EffectiveRpmLimit(copilot, unlimited));
+        Assert.Equal(12, SubscriptionSupport.EffectiveRpmLimit(copilot, custom));
+        Assert.Equal(12, SubscriptionSupport.EffectiveRpmLimit(keyPool, custom));
+
+        // Provider explicit 0 disables default 50 for inheriting accounts, while account override still applies.
+        copilot.Settings["subscription"] = new System.Text.Json.Nodes.JsonObject { [SubscriptionSupport.AccountRpmLimitKey] = 0 };
+        Assert.Null(SubscriptionSupport.EffectiveRpmLimit(copilot, plain));
+        Assert.Equal(12, SubscriptionSupport.EffectiveRpmLimit(copilot, custom));
+    }
+
+    [Fact]
+    public void PickWithRpm_Spills_Over_Sticky_And_Returns_RetryAfter_When_All_Saturated()
+    {
+        var clock = new Clock();
+        var scheduler = new AccountScheduler(clock);
+        List<ProviderAccount> accounts = [Account("a", 0), Account("b", 1)];
+        static int? LimitTwo(ProviderAccount _) => 2;
+
+        // Sticky conversation binds to a and uses its 2 RPM slots.
+        for (var i = 0; i < 2; i++)
+        {
+            var p = scheduler.PickWithRpm("p", accounts, "conv-1", null, SwitchModes.Balanced, LimitTwo);
+            Assert.False(p.RpmLimited);
+            Assert.Equal("a", p.Lease!.AccountId);
+            p.Lease.Dispose();
+        }
+
+        // a is saturated: the sticky conversation spills over to b.
+        for (var i = 0; i < 2; i++)
+        {
+            var p = scheduler.PickWithRpm("p", accounts, "conv-1", null, SwitchModes.Balanced, LimitTwo);
+            Assert.False(p.RpmLimited);
+            Assert.Equal("b", p.Lease!.AccountId);
+            p.Lease.Dispose();
+        }
+
+        // Both accounts are at 2/2 RPM: PickWithRpm signals RpmLimited with ~60s retry-after.
+        var blocked = scheduler.PickWithRpm("p", accounts, "conv-1", null, SwitchModes.Balanced, LimitTwo);
+        Assert.True(blocked.RpmLimited);
+        Assert.Null(blocked.Lease);
+        Assert.Equal(2, blocked.RpmLimit);
+        Assert.True(blocked.RpmRetryAfter >= TimeSpan.FromSeconds(59));
+
+        // After 1 minute the rolling window opens again.
+        clock.Now += TimeSpan.FromMinutes(1);
+        var reopened = scheduler.PickWithRpm("p", accounts, "conv-1", null, SwitchModes.Balanced, LimitTwo);
+        Assert.False(reopened.RpmLimited);
+        Assert.NotNull(reopened.Lease);
+        reopened.Lease!.Dispose();
+    }
+
+    [Fact]
+    public void TakeFailover_And_Images_Respect_Shared_Account_Rpm_Window()
+    {
+        var clock = new Clock();
+        var scheduler = new AccountScheduler(clock);
+        List<ProviderAccount> accounts =
+        [
+            Account("a", 0, a => a.IsCurrent = true),
+            Account("b", 1),
+        ];
+        static int? LimitTwo(ProviderAccount _) => 2;
+
+        // Failover uses current account a twice, then spills over to b.
+        var s1 = scheduler.TakeFailover(accounts, null, null, LimitTwo);
+        var s2 = scheduler.TakeFailover(accounts, null, null, LimitTwo);
+        var s3 = scheduler.TakeFailover(accounts, null, null, LimitTwo);
+        Assert.Equal(["a", "a", "b"], [s1.AccountId!, s2.AccountId!, s3.AccountId!]);
+
+        // Image requests share the same RPM bucket: a is full, b has 1 slot left.
+        var img1 = scheduler.PickForImagesWithRpm("p", accounts, null, LimitTwo);
+        Assert.Equal("b", img1.Lease!.AccountId);
+        img1.Lease.Dispose();
+
+        // Now both a and b are saturated across chat + images.
+        Assert.False(scheduler.HasImageCandidate(accounts, null, LimitTwo));
+        var img2 = scheduler.PickForImagesWithRpm("p", accounts, null, LimitTwo);
+        Assert.True(img2.RpmLimited);
+        var s4 = scheduler.TakeFailover(accounts, null, null, LimitTwo);
+        Assert.True(s4.RpmLimited);
+    }
 }

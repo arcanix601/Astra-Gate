@@ -1883,6 +1883,9 @@ internal static class Messages
         "providers.accounts.detail.name",
         "providers.accounts.detail.proxy",
         "providers.accounts.detail.proxyHint",
+        "providers.accounts.detail.rpm",
+        "providers.accounts.detail.rpmPlaceholder",
+        "providers.accounts.detail.rpmHint",
         "providers.accounts.detail.quota",
         "providers.accounts.detail.credentials",
         "providers.accounts.detail.kind",
@@ -1897,6 +1900,7 @@ internal static class Messages
         "providers.accounts.proxyFallbackSystem",
         "providers.accounts.renamed",
         "providers.accounts.proxySaved",
+        "providers.accounts.rpmSaved",
         "providers.accounts.loginProxyTitle",
         "providers.accounts.loginProxyDesc",
         "providers.accounts.loginProxyStart",
@@ -1970,6 +1974,12 @@ internal static class Messages
         "providers.subscription.policy.mimicDetail",
         "providers.subscription.policy.mimicWarning",
         "providers.subscription.policy.switchMode",
+        "providers.subscription.policy.rpmLimit",
+        "providers.subscription.policy.rpmUnlimited",
+        "providers.subscription.policy.rpmLimitDetail",
+        "providers.subscription.policy.rpmUnlimitedDetail",
+        "providers.subscription.policy.rpmInvalid",
+        "providers.subscription.policy.rpmSaved",
         "providers.subscription.policy.manual",
         "providers.subscription.policy.failover",
         "providers.subscription.policy.manualDetail",
@@ -2008,6 +2018,10 @@ internal static class Messages
         "providers.keys.protocolAll",
         "providers.keys.weight",
         "providers.keys.weightInvalid",
+        "providers.keys.rpm",
+        "providers.keys.rpmHint",
+        "providers.keys.rpmBadge",
+        "providers.keys.rpmUnlimitedBadge",
         "providers.keys.proxy",
         "providers.keys.proxyHint",
         "providers.keys.notes",
@@ -6236,6 +6250,9 @@ internal static class Messages
             case "providers.accounts.detail.name": return "名称";
             case "providers.accounts.detail.proxy": return "账户代理";
             case "providers.accounts.detail.proxyHint": return "此账户的请求、令牌刷新与额度查询都走这里；留空则跟随提供商（{fallback}）。";
+            case "providers.accounts.detail.rpm": return "RPM 上限";
+            case "providers.accounts.detail.rpmPlaceholder": return "跟随提供商（{fallback}）";
+            case "providers.accounts.detail.rpmHint": return "此账号每分钟最多发出的请求数；留空跟随提供商默认（{fallback}），填 0 表示此账号不限流。";
             case "providers.accounts.detail.quota": return "额度";
             case "providers.accounts.detail.credentials": return "凭据";
             case "providers.accounts.detail.kind": return "类型";
@@ -6250,6 +6267,7 @@ internal static class Messages
             case "providers.accounts.proxyFallbackSystem": return "系统代理";
             case "providers.accounts.renamed": return "已重命名";
             case "providers.accounts.proxySaved": return "账户代理已保存";
+            case "providers.accounts.rpmSaved": return "账号 RPM 上限已保存";
             case "providers.accounts.loginProxyTitle": return "使用指定代理登录";
             case "providers.accounts.loginProxyDesc": return "新账户从登录起就通过这个代理访问上游（换码、刷新、请求都走它）。授权页仍在你的浏览器里打开。";
             case "providers.accounts.loginProxyStart": return "开始登录";
@@ -6323,6 +6341,12 @@ internal static class Messages
             case "providers.subscription.policy.mimicDetail": return "非 Claude Code 客户端的请求会带上 Claude Code 的身份（system 身份块、claude-cli User-Agent、X-Stainless 指纹与完整 beta 集），否则订阅令牌的非 Haiku 模型会被上游拒绝。默认关闭。";
             case "providers.subscription.policy.mimicWarning": return "已开启模拟 Claude Code：请求会伪装成官方 CLI。这违反 Anthropic 的使用条款，可能导致账号被限制或封禁，风险由你自己的账号承担。";
             case "providers.subscription.policy.switchMode": return "账号切换";
+            case "providers.subscription.policy.rpmLimit": return "每账号 RPM";
+            case "providers.subscription.policy.rpmUnlimited": return "不限";
+            case "providers.subscription.policy.rpmLimitDetail": return "每个账号每分钟最多 {n} 次请求（设为 0 不限）；单个账号可在详情中单独覆盖。";
+            case "providers.subscription.policy.rpmUnlimitedDetail": return "每账号 RPM 不限制（输入正整数可开启限流）；单个账号可在详情中单独覆盖。";
+            case "providers.subscription.policy.rpmInvalid": return "请输入 0 到 100000 的整数（0 表示不限）";
+            case "providers.subscription.policy.rpmSaved": return "每账号 RPM 上限已保存";
             case "providers.subscription.policy.manual": return "手动";
             case "providers.subscription.policy.failover": return "自动故障转移";
             case "providers.subscription.policy.manualDetail": return "只在你切换账号，或当前账号失效、被停用时更换。";
@@ -6361,6 +6385,10 @@ internal static class Messages
             case "providers.keys.protocolAll": return "所有协议";
             case "providers.keys.weight": return "权重";
             case "providers.keys.weightInvalid": return "请输入 1 到 1000 的整数";
+            case "providers.keys.rpm": return "RPM 上限";
+            case "providers.keys.rpmHint": return "此 Key 每分钟最多发出的请求数；留空跟随提供商默认（{fallback}），填 0 表示不限流。";
+            case "providers.keys.rpmBadge": return "{n} RPM";
+            case "providers.keys.rpmUnlimitedBadge": return "RPM 不限";
             case "providers.keys.proxy": return "独立代理";
             case "providers.keys.proxyHint": return "留空表示沿用提供商的代理。";
             case "providers.keys.notes": return "备注";
@@ -10975,6 +11003,9 @@ internal static class Messages
             case "providers.accounts.detail.name": return "Name";
             case "providers.accounts.detail.proxy": return "Account proxy";
             case "providers.accounts.detail.proxyHint": return "This account's requests, token refreshes and quota checks go through it; empty follows the provider ({fallback}).";
+            case "providers.accounts.detail.rpm": return "RPM limit";
+            case "providers.accounts.detail.rpmPlaceholder": return "Follow provider ({fallback})";
+            case "providers.accounts.detail.rpmHint": return "Max requests per minute for this account; leave empty to inherit the provider default ({fallback}), or enter 0 for unlimited.";
             case "providers.accounts.detail.quota": return "Quota";
             case "providers.accounts.detail.credentials": return "Credentials";
             case "providers.accounts.detail.kind": return "Kind";
@@ -10989,6 +11020,7 @@ internal static class Messages
             case "providers.accounts.proxyFallbackSystem": return "system proxy";
             case "providers.accounts.renamed": return "Renamed";
             case "providers.accounts.proxySaved": return "Account proxy saved";
+            case "providers.accounts.rpmSaved": return "Account RPM limit saved";
             case "providers.accounts.loginProxyTitle": return "Sign in through a proxy";
             case "providers.accounts.loginProxyDesc": return "The new account reaches the upstream through this proxy from the sign-in on (code exchange, refreshes and requests). The authorization page still opens in your browser.";
             case "providers.accounts.loginProxyStart": return "Start sign-in";
@@ -11062,6 +11094,12 @@ internal static class Messages
             case "providers.subscription.policy.mimicDetail": return "Requests from clients other than Claude Code carry the Claude Code identity (system identity blocks, the claude-cli User-Agent, X-Stainless fingerprints and the full beta set); without it the subscription token's non-Haiku models are rejected upstream. Off by default.";
             case "providers.subscription.policy.mimicWarning": return "Claude Code impersonation is on: requests present the official CLI identity. This violates Anthropic’s terms of service and may get the account limited or banned — the risk is yours.";
             case "providers.subscription.policy.switchMode": return "Account switching";
+            case "providers.subscription.policy.rpmLimit": return "Per-account RPM";
+            case "providers.subscription.policy.rpmUnlimited": return "Unlimited";
+            case "providers.subscription.policy.rpmLimitDetail": return "At most {n} requests per minute per account (0 = unlimited); individual accounts can override this in their details.";
+            case "providers.subscription.policy.rpmUnlimitedDetail": return "Per-account RPM is unlimited (enter a positive integer to cap); individual accounts can override this in their details.";
+            case "providers.subscription.policy.rpmInvalid": return "Enter a whole number from 0 to 100000 (0 = unlimited)";
+            case "providers.subscription.policy.rpmSaved": return "Per-account RPM limit saved";
             case "providers.subscription.policy.manual": return "Manual";
             case "providers.subscription.policy.failover": return "Automatic failover";
             case "providers.subscription.policy.manualDetail": return "Changes only when you switch, or when the current account dies or is disabled.";
@@ -11100,6 +11138,10 @@ internal static class Messages
             case "providers.keys.protocolAll": return "All protocols";
             case "providers.keys.weight": return "Weight";
             case "providers.keys.weightInvalid": return "Enter a whole number from 1 to 1000";
+            case "providers.keys.rpm": return "RPM limit";
+            case "providers.keys.rpmHint": return "Max requests per minute for this key; leave empty to inherit the provider default ({fallback}), or enter 0 for unlimited.";
+            case "providers.keys.rpmBadge": return "{n} RPM";
+            case "providers.keys.rpmUnlimitedBadge": return "RPM unlimited";
             case "providers.keys.proxy": return "Own proxy";
             case "providers.keys.proxyHint": return "Leave empty to follow the provider's proxy.";
             case "providers.keys.notes": return "Notes";

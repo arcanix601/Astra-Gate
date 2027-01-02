@@ -173,6 +173,23 @@ public sealed class AccountModelTests : IDisposable
 
         await m.SetSwitchModeAsync("balanced");
         Assert.Equal("balanced", m.Policy.Data!.SwitchMode);
+
+        // Per-account RPM override and provider default RPM limit.
+        Assert.True(AccountRules.TryParseRpm("", out var emptyRpm) && emptyRpm is null);
+        Assert.True(AccountRules.TryParseRpm("0", out var zeroRpm) && zeroRpm == 0);
+        Assert.True(AccountRules.TryParseRpm("50", out var fiftyRpm) && fiftyRpm == 50);
+        Assert.False(AccountRules.TryParseRpm("-1", out var _));
+        Assert.False(AccountRules.TryParseRpm("100001", out var _));
+
+        _http.On("PATCH /api/provider-accounts/a", list)
+            .On("PUT /api/providers/p1/subscription-policy", """{"clientPolicy":"any","switchMode":"balanced","claudeSubscription":true,"mimicClaudeCode":false,"accountRpmLimit":80}""");
+        Assert.True(await m.SaveRpmLimitAsync(a, 25));
+        Assert.Contains("\"rpmLimit\":25", _http.Requests.Last(r => r.Method == "PATCH").Body);
+        Assert.True(await m.SaveRpmLimitAsync(a, null));
+        Assert.Contains("\"clearRpmLimit\":true", _http.Requests.Last(r => r.Method == "PATCH").Body);
+        Assert.True(await m.SetAccountRpmLimitAsync(80));
+        Assert.Equal(80, m.Policy.Data!.AccountRpmLimit);
+        Assert.Contains("\"accountRpmLimit\":80", _http.Requests.Last(r => r.Method == "PUT").Body);
     }
 
     [Fact]

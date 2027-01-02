@@ -888,7 +888,7 @@ export const useActivateProviderAccount = (providerId: string) =>
     api<ProviderAccount[]>('POST', `/api/provider-accounts/${enc(id)}/activate`));
 
 export const useUpdateProviderAccount = (providerId: string) =>
-  useAccountListMutation(providerId, ({ id, ...patch }: { id: string; enabled?: boolean; displayName?: string; httpProxy?: string }) =>
+  useAccountListMutation(providerId, ({ id, ...patch }: { id: string; enabled?: boolean; displayName?: string; httpProxy?: string; rpmLimit?: number; clearRpmLimit?: boolean }) =>
     api<ProviderAccount[]>('PATCH', `/api/provider-accounts/${enc(id)}`, patch));
 
 /** New failover order (first = tried first). */
@@ -950,7 +950,7 @@ export const useSubscriptionPolicy = (providerId: string, enabled = true) =>
 export function useUpdateSubscriptionPolicy(providerId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (patch: Partial<Pick<SubscriptionPolicy, 'clientPolicy' | 'switchMode' | 'mimicClaudeCode'>>) =>
+    mutationFn: (patch: Partial<Pick<SubscriptionPolicy, 'clientPolicy' | 'switchMode' | 'mimicClaudeCode' | 'accountRpmLimit'>>) =>
       api<SubscriptionPolicy>('PUT', `/api/providers/${enc(providerId)}/subscription-policy`, patch),
     onSuccess: (policy) => {
       qc.setQueryData(keys.subscriptionPolicy(providerId), policy);

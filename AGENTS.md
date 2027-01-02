@@ -218,8 +218,8 @@ use fixtures copy them via a `Fixtures\**\*` entry, e.g. `Astra.Gateway.Tests.cs
   actually in use — the port can drift at startup (`PortPicker`), so never assume the configured
   port; read `runtime.json`. In containers the environment overrides config.json
   (`ServerOptions.ApplyEnvironment`: `ASTRA_HOST`, `ASTRA_PORT`, `ASTRA_PUBLIC_URL`,
-  `ASTRA_STRICT_PORT`, `ASTRA_ADMIN_PASSWORD[_FILE]`, `ASTRA_UPDATER_URL` + `ASTRA_UPDATER_TOKEN[_FILE]`; precedence flags > env > config.json) and
-  `ASTRA_STRICT_PORT` disables the drift. `GatewayBaseUrl` is `ASTRA_PUBLIC_URL` when set, else
+  `ASTRA_STRICT_PORT`, `ASTRA_ALLOW_HOST_ADMIN`, `ASTRA_ADMIN_PASSWORD[_FILE]`, `ASTRA_UPDATER_URL` + `ASTRA_UPDATER_TOKEN[_FILE]`; precedence flags > env > config.json) and
+  `ASTRA_STRICT_PORT` disables the drift. For Docker host bridging (issue #72), `ClientEnvironment.Real` reads `ASTRA_HOST_HOME` / `ASTRA_HOST_OS` and switches Skill placements to managed copies inside containers. `GatewayBaseUrl` is `ASTRA_PUBLIC_URL` when set, else
   `LocalUrl` (what `healthcheck` probes).
 - Everything else lives in SQLite (`Astra.Data`, Dapper.AOT, WAL; see Native AOT).
   The rows the gateway reads per request (tokens, providers and their models, system models and prices, clients and

@@ -19,7 +19,7 @@ public static class PluginEndpoints
             // a v2 plugin in a folder runs as a dev plugin (reloaded on save, loopback http): mounting one is for this machine
             // only, like the other calls that make Astra run code of the caller's choosing (design/plugin-v2 06 §2)
             if (body.Spec is { } spec && Astra.Plugins.Store.PluginSpec.IsPath(spec)
-                && Astra.Plugins.V2.PluginV2Manifest.IsV2(Astra.Plugins.Store.PluginSpec.ExpandPath(spec)) && !Astra.Gateway.Http.RequestOrigin.IsLocal(ctx))
+                && Astra.Plugins.V2.PluginV2Manifest.IsV2(Astra.Plugins.Store.PluginSpec.ExpandPath(spec)) && !Astra.Server.Security.HostAdminOrigin.IsAllowed(ctx))
                 throw new AdminApiException(403, "a v2 plugin folder can only be mounted from this machine");
             return Results.Ok(plugins.Add(body).ToDto());
         });

@@ -1,5 +1,5 @@
 using System.Text.Json.Nodes;
-using Astra.Gateway.Http;
+using Astra.Server.Security;
 
 namespace Astra.Server.Api;
 
@@ -41,6 +41,6 @@ public static class WebDavBackupEndpoints
 
     private static void RequireLocal(HttpContext http)
     {
-        if (!RequestOrigin.IsLocal(http)) throw new AdminApiException(403, "The WebDAV backup can only be set up and used on this machine");
+        if (!HostAdminOrigin.IsAllowed(http)) throw new AdminApiException(403, "The WebDAV backup can only be set up and used on this machine");
     }
 }

@@ -193,3 +193,15 @@ public sealed class SecurityMiddleware(RequestDelegate next, ServerOptions optio
         return ctx.Response.WriteAsJsonAsync(new ErrorOnlyDto(message), ApiJson.Info<ErrorOnlyDto>());
     }
 }
+
+/// <summary>
+/// Whether a request may use host-level admin features (Skills, resource library, built-in tools, client/local MCP, backups).
+/// Always true for local loopback callers; also true for a signed-in non-tunnel caller when the operator opted in via
+/// <c>ASTRA_ALLOW_HOST_ADMIN=true</c> (Docker host bridging, issue #72). Session auth in <see cref="SecurityMiddleware"/> still applies.
+/// </summary>
+public static class HostAdminOrigin
+{
+    public static bool IsAllowed(HttpContext ctx) =>
+        RequestOrigin.IsLocal(ctx)
+        || (!RequestOrigin.IsRemote(ctx) && ctx.RequestServices.GetService<ServerOptions>()?.AllowHostAdmin == true);
+}

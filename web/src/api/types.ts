@@ -27,6 +27,8 @@ export interface AuthStatus {
   remote: boolean;
   /** Remote, and the admin UI is kept local: signing in would not help. */
   adminBlocked: boolean;
+  /** Caller may use host-level admin features (loopback, or Docker host with ASTRA_ALLOW_HOST_ADMIN=true). */
+  hostAdmin?: boolean;
 }
 
 // GET /api/server/listen -> ListenStatus ; PUT /api/server/listen {host} -> ListenStatus (this machine only;
@@ -919,15 +921,17 @@ export interface ProviderAccount {
   claudeConfigDir?: string | null;
   /** The account's own warm-up setting (mode / times / weekdays) and the last warm-up; absent = follows the global one. */
   warmup?: { mode?: string; times?: string[]; weekdays?: number[]; last?: { at: string; result: string; message?: string } } | null;
+  /** The account's own RPM override (absent / null = follow provider default, 0 = unlimited, > 0 = requests per minute). */
+  rpmLimit?: number | null;
 }
 
 /** POST /api/providers/{id}/keys: a provider's key list (settings.key_pool is true once it exists). Every write answers with the whole list. */
 export interface ProviderKeyAdd {
-  key: string; name?: string; protocol?: ApiProtocol; weight?: number; httpProxy?: string; notes?: string; enabled?: boolean;
+  key: string; name?: string; protocol?: ApiProtocol; weight?: number; httpProxy?: string; notes?: string; enabled?: boolean; rpmLimit?: number;
 }
 // PATCH /api/providers/{id}/keys/{keyId}: omitted fields keep their value, "" clears protocol / httpProxy / notes, `key` replaces the secret
 export interface ProviderKeyPatch {
-  name?: string; key?: string; enabled?: boolean; protocol?: ApiProtocol | ''; weight?: number; httpProxy?: string; notes?: string;
+  name?: string; key?: string; enabled?: boolean; protocol?: ApiProtocol | ''; weight?: number; httpProxy?: string; notes?: string; rpmLimit?: number; clearRpmLimit?: boolean;
 }
 // GET /api/providers/{id}/keys -> ProviderAccount[]  (empty while the provider holds its single key in the row)
 // PUT /api/providers/{id}/keys/order body {ids}; POST /api/providers/{id}/keys/{keyId}/activate; DELETE /api/providers/{id}/keys/{keyId}
@@ -989,10 +993,12 @@ export interface SubscriptionPolicy {
   claudeSubscription: boolean;
   /** Non-Claude-Code callers present a Claude Code identity (see the gateway's ClaudeCodeMimicry). */
   mimicClaudeCode: boolean;
+  /** Default requests-per-minute cap for each account of this provider (0 = unlimited; defaults to 50 for subscription providers). */
+  accountRpmLimit?: number;
 }
-// GET|PUT /api/providers/{id}/subscription-policy  (PUT body: Partial<{clientPolicy, switchMode, mimicClaudeCode}>) -> SubscriptionPolicy
+// GET|PUT /api/providers/{id}/subscription-policy  (PUT body: Partial<{clientPolicy, switchMode, mimicClaudeCode, accountRpmLimit}>) -> SubscriptionPolicy
 // POST /api/provider-accounts/{id}/activate -> ProviderAccount[]   (409 {error, status} when the login is dead)
-// PATCH /api/provider-accounts/{id} body {enabled?, displayName?, httpProxy? ("" clears)} -> ProviderAccount[]
+// PATCH /api/provider-accounts/{id} body {enabled?, displayName?, httpProxy? ("" clears), rpmLimit?, clearRpmLimit?} -> ProviderAccount[]
 // PUT /api/providers/{id}/accounts/order body {ids} -> ProviderAccount[]
 /** One rate-limit reset card (codex); `status` is available | redeemed | expired. */
 export interface ResetCredit {

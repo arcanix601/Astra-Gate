@@ -1,4 +1,4 @@
-using Astra.Gateway.Http;
+using Astra.Server.Security;
 
 namespace Astra.Server.Api;
 
@@ -43,6 +43,6 @@ public static class LocalMcpEndpoints
 
     private static void RequireLocal(HttpContext ctx)
     {
-        if (!RequestOrigin.IsLocal(ctx)) throw new AdminApiException(403, "Local MCP servers can only be changed on this machine");
+        if (!HostAdminOrigin.IsAllowed(ctx)) throw new AdminApiException(403, "Local MCP servers can only be changed on this machine");
     }
 }

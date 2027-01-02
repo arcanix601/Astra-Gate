@@ -1,5 +1,7 @@
 using System.ComponentModel;
+using System.Globalization;
 using Astra.Desktop.Core.Accounts;
+using Astra.Desktop.Core.I18n;
 using Astra.Desktop.Platform;
 
 namespace Astra.Desktop.Components.Accounts;
@@ -122,5 +124,49 @@ internal sealed class ModelSheet(Func<bool> wanted, Func<Overlays> overlays, Fun
         }
         model.PropertyChanged += Changed;
         return () => model.PropertyChanged -= Changed;
+    }
+}
+
+/// <summary>Compact inline editor for a provider's default per-account RPM limit (0 = unlimited; web <c>AccountRpmControl</c>).</summary>
+internal sealed partial class AccountRpmPicker : View
+{
+    private int _saved = -1;
+    private string _draft = "0";
+    private bool _saving;
+
+    /// <summary>Saved provider default RPM (0 = unlimited).</summary>
+    public int Value { get; set; }
+
+    /// <summary>Persists a new RPM limit.</summary>
+    public Func<int, Task<bool>> Save { get; set; } = null!;
+
+    protected override Node Render()
+    {
+        if (Value != _saved)
+        {
+            _saved = Value;
+            _draft = Value.ToString(CultureInfo.InvariantCulture);
+        }
+        var trimmed = _draft.Trim();
+        var valid = int.TryParse(trimmed, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
+            && parsed is >= 0 and <= AccountRules.MaxRpmLimit;
+        var dirty = trimmed != _saved.ToString(CultureInfo.InvariantCulture);
+        return Ui.Row(6,
+            Ui.Text(Loc.T("providers.subscription.policy.rpmLimit"), 11.5, Ink.Secondary),
+            Ui.Sized(76, Ui.TextBox(_draft, v => { _draft = v; Refresh(); },
+                name: Loc.T("providers.subscription.policy.rpmLimit"), placeholder: "0", size: ControlSize.Small)),
+            dirty || _saving
+                ? Ui.Button(Loc.T("common.save"), () => _ = CommitAsync(parsed), loading: _saving, enabled: dirty && valid && !_saving)
+                : null);
+    }
+
+    private async Task CommitAsync(int value)
+    {
+        if (_saving || value == _saved) return;
+        _saving = true;
+        Refresh();
+        await Save(value);
+        _saving = false;
+        Refresh();
     }
 }

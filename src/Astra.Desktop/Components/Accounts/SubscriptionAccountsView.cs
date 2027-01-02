@@ -39,6 +39,8 @@ public sealed class SubscriptionAccountsView : LiveView
 
     private SearchField _search = null!;
     private ControlledSelect _mode = null!;
+    private AccountRpmPicker _rpm = null!;
+    private StackPanel _policyControls = null!;
     private Border _poolCard = null!;
     private WrapPanel _stats = null!;
     private TextBlock _modeDetail = null!;
@@ -89,16 +91,22 @@ public sealed class SubscriptionAccountsView : LiveView
             Content = null;
             return;
         }
-        // Pool line: counts + provider proxy on the left, the switching mode on the right (web card mb-3 px-3 py-2).
+        // Pool line: counts + provider proxy on the left, per-account RPM + switching mode on the right (web card mb-3 px-3 py-2).
         _stats = new WrapPanel { ItemSpacing = 12, LineSpacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        _rpm = new AccountRpmPicker(rpm => _model.SetAccountRpmLimitAsync(rpm));
         _mode = new ControlledSelect(SubscriptionAccountsModel.SwitchModeOptions(), null, 170);
         Avalonia.Automation.AutomationProperties.SetName(_mode, Loc.T("providers.subscription.policy.switchMode"));
         _mode.Chose += mode => _ = _model.SetSwitchModeAsync(mode);
         _mode.VerticalAlignment = VerticalAlignment.Center;
+        _policyControls = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center,
+            Children = { _rpm, _mode },
+        };
         var pool = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 16 };
         pool.Children.Add(_stats);
-        Grid.SetColumn(_mode, 1);
-        pool.Children.Add(_mode);
+        Grid.SetColumn(_policyControls, 1);
+        pool.Children.Add(_policyControls);
         _poolCard = AccountsUi.Card(pool, new Thickness(12, 8));
         _poolCard.Margin = new Thickness(0, 0, 0, 12);
         _modeDetail = AccountsUi.Note("");
@@ -194,10 +202,12 @@ public sealed class SubscriptionAccountsView : LiveView
         if (dead > 0) _stats.Children.Add(AccountsUi.Text(Loc.T("providers.accounts.statDead", ("n", dead)), 12, ArcDesignTokenKind.Danger));
         _stats.Children.Add(AccountsUi.Text(_model.ProviderProxyText, 11, ArcDesignTokenKind.TextMuted));
         var policy = _model.Policy.Data;
-        _mode.IsVisible = policy is not null;
+        _policyControls.IsVisible = policy is not null;
+        _rpm.SetValue(policy?.AccountRpmLimit ?? 0);
         _mode.SetValue(policy?.SwitchMode);
         _modeDetail.IsVisible = policy is not null;
-        if (policy is not null) _modeDetail.Text = SubscriptionAccountsModel.SwitchModeDetail(policy.SwitchMode);
+        if (policy is not null)
+            _modeDetail.Text = SubscriptionAccountsModel.SwitchModeDetail(policy.SwitchMode) + " " + AccountRules.RpmLimitDetail(policy.AccountRpmLimit);
 
         // Toolbar.
         _chips.Children.Clear();

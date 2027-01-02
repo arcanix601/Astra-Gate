@@ -67,14 +67,19 @@ public sealed partial class PluginAccountsView : View
         var list = accounts.Data ?? [];
         return Ui.Stack(16,
             Methods(),
-            list.Count > 1 && policy is not null
+            list.Count > 0 && policy is not null
                 ? new Div
                 {
                     Class = "px-1",
                     Children =
                     [
-                        Ui.Split(Ui.Note(SubscriptionAccountsModel.SwitchModeDetail(policy.SwitchMode), Ink.Secondary),
-                            Ui.Choice(SubscriptionAccountsModel.SwitchModeOptions(), policy.SwitchMode, mode => _ = model.SetSwitchModeAsync(mode), 170, Loc.T("providers.subscription.policy.switchMode")), 12),
+                        Ui.Split(
+                            Ui.Note(list.Count > 1 ? SubscriptionAccountsModel.SwitchModeDetail(policy.SwitchMode) : AccountRules.RpmLimitDetail(policy.AccountRpmLimit), Ink.Secondary),
+                            Ui.Row(8,
+                                new AccountRpmPicker { Key = "rpm", Value = policy.AccountRpmLimit, Save = model.SetAccountRpmLimitAsync },
+                                list.Count > 1
+                                    ? Ui.Choice(SubscriptionAccountsModel.SwitchModeOptions(), policy.SwitchMode, mode => _ = model.SetSwitchModeAsync(mode), 170, Loc.T("providers.subscription.policy.switchMode"))
+                                    : null), 12),
                     ],
                 }
                 : null,

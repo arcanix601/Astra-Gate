@@ -109,20 +109,22 @@ public sealed record ProviderTestOptions(string? ModelId, ApiProtocol? Protocol,
 /// <summary>
 /// <c>POST /api/providers/{id}/keys</c>: one more API key for the provider. <c>name</c> defaults to "Key N"; <c>protocol</c> limits the
 /// key to one wire protocol (<c>openai-chat</c> | <c>openai-responses</c> | <c>anthropic</c> | <c>gemini</c>; null = all); <c>weight</c> is its
-/// share of balanced traffic (1..1000, default 1); <c>httpProxy</c> is its own proxy (null = the provider's). The first key added to a
+/// share of balanced traffic (1..1000, default 1); <c>httpProxy</c> is its own proxy (null = the provider's); <c>rpmLimit</c> overrides the
+/// provider's per-account RPM cap (null = inherit, 0 = unlimited, &gt; 0 = cap). The first key added to a
 /// provider that has one key already keeps that one as the first entry of the list.
 /// </summary>
 public sealed record ProviderKeyAdd(
     string? Key, string? Name = null, string? Protocol = null, int? Weight = null, string? HttpProxy = null, string? Notes = null,
-    bool? Enabled = null);
+    bool? Enabled = null, int? RpmLimit = null);
 
 /// <summary>
 /// <c>PATCH /api/providers/{id}/keys/{keyId}</c>: omitted fields keep their value; "" clears <c>protocol</c>, <c>httpProxy</c> and
-/// <c>notes</c>; <c>key</c> replaces the secret (and lifts the key's cooldown).
+/// <c>notes</c>; <c>key</c> replaces the secret (and lifts the key's cooldown); <c>rpmLimit</c> sets a per-key RPM override and
+/// <c>clearRpmLimit</c> removes it so the key follows the provider default.
 /// </summary>
 public sealed record ProviderKeyPatch(
     string? Name = null, string? Key = null, bool? Enabled = null, string? Protocol = null, int? Weight = null,
-    string? HttpProxy = null, string? Notes = null);
+    string? HttpProxy = null, string? Notes = null, int? RpmLimit = null, bool? ClearRpmLimit = null);
 
 /// <summary>One event of a provider test stream, ready to be written as SSE.</summary>
 public sealed record ProviderTestEvent(string Event, JsonNode Payload);

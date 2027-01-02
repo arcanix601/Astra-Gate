@@ -104,7 +104,7 @@ public sealed class SkillRouter(ClientEnvironment env, AstraPaths paths, ILibrar
             throw new SkillLibraryException($"{client} reads the shared Skills directory other clients read too; the router would appear for all of them", SkillFailure.Invalid);
         var entry = Path.Combine(place.SkillsDir, EntryName);
         var writes = (await resources.ListWritesAsync(null, ct)).Where(w => w.Mode == WriteModes.Router && w.Client == client).ToList();
-        if (place.CopyOnly)
+        if (place.CopyOnly || env.CopySkillPlacements)
         {
             var existing = writes.FirstOrDefault();
             if (existing is null)
@@ -146,7 +146,7 @@ public sealed class SkillRouter(ClientEnvironment env, AstraPaths paths, ILibrar
         foreach (var client in await resources.ListRouterClientsAsync(ct))
         {
             if (PlaceOf(env, client) is not { } place) continue;
-            if (place.CopyOnly)
+            if (place.CopyOnly || env.CopySkillPlacements)
             {
                 var entry = Path.Combine(place.SkillsDir, EntryName);
                 var existing = (await resources.ListWritesAsync(null, ct)).FirstOrDefault(w => w.Mode == WriteModes.Router && w.Client == client);
@@ -226,7 +226,7 @@ public sealed class SkillRouter(ClientEnvironment env, AstraPaths paths, ILibrar
             Directory.CreateDirectory(skillsDir);
             foreach (var skill in listed)
                 FsLinks.CopyDirectory(Path.Combine(paths.LibrarySkillsDir, skill.Name), Path.Combine(skillsDir, skill.Name));
-            var inClient = Path.Combine(place.SkillsDir, EntryName, ".skills");
+            var inClient = env.CopySkillPlacements ? ".skills" : Path.Combine(place.SkillsDir, EntryName, ".skills");
             File.WriteAllText(Path.Combine(temp, "SKILL.md"), Render(listed, inClient));
             var hash = FsLinks.HashDirectory(temp);
             FsLinks.WriteManagedMarker(temp, hash);

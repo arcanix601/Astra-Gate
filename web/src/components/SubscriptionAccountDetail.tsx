@@ -8,6 +8,7 @@ import { Alert } from './arc/alert/alert';
 import { Badge, Button, Input, KV } from './ui/controls';
 import { errorText, Sheet, useFeedback } from './ui/overlays';
 import { accountState, type AccountActions } from './SubscriptionAccountCard';
+import { MAX_ACCOUNT_RPM } from './SubscriptionAccounts';
 import { SubscriptionQuotaCard } from './SubscriptionQuotaCard';
 import { SubscriptionResetCredits } from './SubscriptionResetCredits';
 import { useI18n, type MessageKey } from '../i18n';
@@ -26,6 +27,7 @@ const STATUS_KEY: Record<ProviderAccount['status'], MessageKey> = {
 export function SubscriptionAccountDetail({
   provider,
   account,
+  defaultRpm = 0,
   index,
   actions,
   onClose,
@@ -34,6 +36,7 @@ export function SubscriptionAccountDetail({
 }: {
   provider: Provider;
   account: ProviderAccount | null;
+  defaultRpm?: number;
   index: number;
   actions: AccountActions;
   onClose: () => void;
@@ -45,20 +48,27 @@ export function SubscriptionAccountDetail({
   const update = useUpdateProviderAccount(provider.id);
   const [name, setName] = useState('');
   const [proxy, setProxy] = useState('');
+  const [rpm, setRpm] = useState('');
 
   useEffect(() => {
     setName(account?.displayName ?? '');
     setProxy(account?.httpProxy ?? '');
-  }, [account?.id, account?.displayName, account?.httpProxy]);
+    setRpm(account?.rpmLimit !== undefined && account?.rpmLimit !== null ? String(account.rpmLimit) : '');
+  }, [account?.id, account?.displayName, account?.httpProxy, account?.rpmLimit]);
 
   if (!account) return <Sheet open={false} onOpenChange={onClose} title="" />;
   const state = accountState(account);
   const isKey = account.kind === 'api_key';
   const isCodex = provider.templateId === 'openai-subscription';
   const fallback = provider.httpProxy || t('providers.accounts.proxyFallbackSystem');
+  const rpmFallback = defaultRpm > 0 ? `${defaultRpm} RPM` : t('providers.subscription.policy.rpmUnlimited');
+  const savedRpm = account.rpmLimit !== undefined && account.rpmLimit !== null ? String(account.rpmLimit) : '';
+  const rpmTrimmed = rpm.trim();
+  const rpmParsed = rpmTrimmed === '' ? null : /^\d+$/.test(rpmTrimmed) ? Number(rpmTrimmed) : Number.NaN;
+  const rpmValid = rpmParsed === null || (Number.isInteger(rpmParsed) && rpmParsed >= 0 && rpmParsed <= MAX_ACCOUNT_RPM);
   const when = (iso?: string | null) => (iso ? formatDateTime(iso, locale) : '—');
 
-  const save = (patch: { displayName?: string; httpProxy?: string }, ok: MessageKey) =>
+  const save = (patch: { displayName?: string; httpProxy?: string; rpmLimit?: number; clearRpmLimit?: boolean }, ok: MessageKey) =>
     update.mutate({ id: account.id, ...patch }, { onSuccess: () => toast(t(ok), 'success'), onError: (e) => toast(errorText(e), 'error') });
 
   return (
@@ -130,6 +140,31 @@ export function SubscriptionAccountDetail({
             </Button>
           </div>
           <p className="text-[11px] text-[var(--text-muted)]">{t('providers.accounts.detail.proxyHint', { fallback })}</p>
+          <div className="flex items-end gap-2">
+            <Input
+              className="flex-1"
+              type="number"
+              min={0}
+              max={MAX_ACCOUNT_RPM}
+              step={1}
+              label={t('providers.accounts.detail.rpm')}
+              placeholder={t('providers.accounts.detail.rpmPlaceholder', { fallback: rpmFallback })}
+              value={rpm}
+              onChange={(e) => setRpm(e.target.value)}
+            />
+            <Button
+              disabled={!rpmValid || rpmTrimmed === savedRpm}
+              loading={update.isPending && (update.variables?.rpmLimit !== undefined || update.variables?.clearRpmLimit !== undefined)}
+              onClick={() =>
+                save(rpmParsed === null ? { clearRpmLimit: true } : { rpmLimit: rpmParsed }, 'providers.accounts.rpmSaved')
+              }
+            >
+              {t('common.save')}
+            </Button>
+          </div>
+          <p className="text-[11px] text-[var(--text-muted)]">
+            {rpmValid ? t('providers.accounts.detail.rpmHint', { fallback: rpmFallback }) : t('providers.subscription.policy.rpmInvalid')}
+          </p>
         </section>
 
         {account.quota && (

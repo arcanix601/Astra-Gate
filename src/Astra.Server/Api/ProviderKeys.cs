@@ -55,7 +55,7 @@ public static class ProviderKeys
 
         var account = NewAccount(p.Id, request.Name?.Trim() is { Length: > 0 } name ? Limit(name, MaxNameLength) : DefaultName(existing.Count + 1),
             secrets.Protect(key), key, request.Enabled ?? true);
-        Apply(account, request.Protocol, request.Weight, request.HttpProxy, request.Notes, p);
+        Apply(account, request.Protocol, request.Weight, request.HttpProxy, request.Notes, p, request.RpmLimit, false);
 
         if (legacy is not null) await db.Accounts.InsertAsync(legacy, ct);
         await db.Accounts.InsertAsync(account, ct);
@@ -89,7 +89,7 @@ public static class ProviderKeys
             // A new secret starts clean: a rejection of the old one says nothing about it.
             await db.Accounts.SetCooldownAsync(account.Id, null, null, ct);
         }
-        Apply(account, patch.Protocol, patch.Weight, patch.HttpProxy, patch.Notes, p);
+        Apply(account, patch.Protocol, patch.Weight, patch.HttpProxy, patch.Notes, p, patch.RpmLimit, patch.ClearRpmLimit == true);
         await db.Accounts.UpdateAsync(account, ct);
         if (patch.HttpProxy is not null) await db.Accounts.SetHttpProxyAsync(account.Id, account.HttpProxy, ct);
         if (patch.Enabled is { } enabled)
@@ -194,7 +194,9 @@ public static class ProviderKeys
     }
 
     /// <summary>Applies the optional fields of an add / patch ("" clears protocol, proxy and notes).</summary>
-    private static void Apply(ProviderAccount account, string? protocol, int? weight, string? httpProxy, string? notes, Provider p)
+    private static void Apply(
+        ProviderAccount account, string? protocol, int? weight, string? httpProxy, string? notes, Provider p,
+        int? rpmLimit = null, bool clearRpmLimit = false)
     {
         if (protocol is not null)
         {
@@ -216,6 +218,16 @@ public static class ProviderKeys
         {
             if (notes.Length == 0) account.Extra.Remove("notes");
             else account.Extra["notes"] = Limit(notes.Trim(), MaxNotesLength);
+        }
+        if (clearRpmLimit)
+        {
+            account.Extra.Remove(ProviderAccount.RpmLimitExtraKey);
+        }
+        else if (rpmLimit is { } rpm)
+        {
+            if (rpm is < 0 or > ProviderAccount.MaxRpmLimit)
+                throw new AdminApiException(400, $"rpmLimit must be between 0 and {ProviderAccount.MaxRpmLimit}");
+            account.Extra[ProviderAccount.RpmLimitExtraKey] = rpm;
         }
     }
 

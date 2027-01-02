@@ -55,6 +55,9 @@ public static class ProviderKeyLogic
     /// <summary>Whether <paramref name="weight"/> is a valid key weight (empty counts as 1).</summary>
     public static bool WeightOk(decimal? weight) => weight is null || (weight == Math.Truncate(weight.Value) && weight >= 1 && weight <= MaxWeight);
 
+    /// <summary>Whether <paramref name="rpm"/> is a valid key RPM override (empty = inherit provider default, 0 = unlimited).</summary>
+    public static bool RpmOk(decimal? rpm) => rpm is null || (rpm == Math.Truncate(rpm.Value) && rpm >= 0 && rpm <= Astra.Desktop.Core.Accounts.AccountRules.MaxRpmLimit);
+
     /// <summary>The ids in the order after moving the key at <paramref name="index"/> by <paramref name="delta"/>; null when it cannot move.</summary>
     public static List<string>? Moved(IReadOnlyList<ProviderAccountDto> keys, int index, int delta)
     {

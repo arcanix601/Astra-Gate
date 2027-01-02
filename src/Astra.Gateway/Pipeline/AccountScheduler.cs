@@ -22,6 +22,9 @@ public sealed class AccountScheduler(TimeProvider? timeProvider = null)
     /// <summary>Look-back of the "recently assigned" tie-breaker.</summary>
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(5);
 
+    /// <summary>Rolling window for per-account requests-per-minute limits.</summary>
+    public static readonly TimeSpan RpmWindow = TimeSpan.FromMinutes(1);
+
     /// <summary>Upper bound of the binding table; the least recently used bindings go first.</summary>
     public const int MaxBindings = 10_000;
 
@@ -31,6 +34,7 @@ public sealed class AccountScheduler(TimeProvider? timeProvider = null)
     private readonly object _gate = new();
     private readonly Dictionary<string, int> _inflight = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Queue<DateTimeOffset>> _recent = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Queue<DateTimeOffset>> _rpm = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Binding> _bindings = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _imageInflight = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> _imageLastSeq = new(StringComparer.Ordinal);
@@ -64,6 +68,20 @@ public sealed class AccountScheduler(TimeProvider? timeProvider = null)
         }
     }
 
+    /// <summary>Outcome of picking an account when per-account RPM caps may apply.</summary>
+    public readonly record struct AccountPick(Lease? Lease, TimeSpan? RpmRetryAfter, int? RpmLimit)
+    {
+        /// <summary>Usable accounts exist, but every one of them has reached its per-minute request cap.</summary>
+        public bool RpmLimited => Lease is null && RpmRetryAfter is not null;
+    }
+
+    /// <summary>Outcome of selecting an account in failover mode when per-account RPM caps may apply.</summary>
+    public readonly record struct AccountSlot(string? AccountId, TimeSpan? RpmRetryAfter, int? RpmLimit)
+    {
+        /// <summary>Usable accounts exist, but every one of them has reached its per-minute request cap.</summary>
+        public bool RpmLimited => AccountId is null && RpmRetryAfter is not null;
+    }
+
     /// <summary>
     /// Picks the account for one request and takes an in-flight slot on it. Accounts in <paramref name="exclude"/>
     /// (already tried by this request) are skipped. Null when no account is usable — the caller then falls back to
@@ -77,16 +95,34 @@ public sealed class AccountScheduler(TimeProvider? timeProvider = null)
     /// </param>
     public Lease? Pick(
         string providerId, IReadOnlyList<ProviderAccount> accounts, string? stickyKey,
-        IReadOnlyCollection<string>? exclude = null, string? mode = null)
+        IReadOnlyCollection<string>? exclude = null, string? mode = null) =>
+        PickWithRpm(providerId, accounts, stickyKey, exclude, mode, static _ => null).Lease;
+
+    /// <summary>
+    /// Like <see cref="Pick"/>, skipping accounts that have already reached their rolling 1-minute RPM cap
+    /// (<paramref name="rpmLimitOf"/>; null = unlimited) and atomically claiming a slot on the chosen account.
+    /// When every usable account is at its RPM cap, returns <see cref="AccountPick.RpmLimited"/> with the wait
+    /// until the earliest slot opens.
+    /// </summary>
+    public AccountPick PickWithRpm(
+        string providerId, IReadOnlyList<ProviderAccount> accounts, string? stickyKey,
+        IReadOnlyCollection<string>? exclude, string? mode, Func<ProviderAccount, int?> rpmLimitOf)
     {
         var now = _clock.GetUtcNow();
-        var candidates = accounts
+        var usable = accounts
             .Where(a => SubscriptionSupport.IsUsable(a, now) && exclude?.Contains(a.Id) != true)
             .ToList();
-        if (candidates.Count == 0) return null;
+        if (usable.Count == 0) return new AccountPick(null, null, null);
 
         lock (_gate)
         {
+            var candidates = usable.Where(a => HasRpmRoomLocked(a.Id, rpmLimitOf(a), now)).ToList();
+            if (candidates.Count == 0)
+            {
+                var (wait, limit) = SoonestRpmResetLocked(usable, rpmLimitOf, now);
+                return new AccountPick(null, wait, limit);
+            }
+
             var bindingKey = stickyKey is null ? null : providerId + "\n" + stickyKey;
             Binding? binding = null;
             if (bindingKey is not null)
@@ -147,7 +183,8 @@ public sealed class AccountScheduler(TimeProvider? timeProvider = null)
             // Pruned here too: the pick only counts (and prunes) on a tie, so a sticky or single-account provider would
             // otherwise keep every assignment for the life of the process.
             RecentCount(chosen.Id, now);
-            return new Lease(this, chosen.Id, reason);
+            if (rpmLimitOf(chosen) is not null) RecordRpmLocked(chosen.Id, now);
+            return new AccountPick(new Lease(this, chosen.Id, reason), null, null);
         }
     }
 
@@ -159,23 +196,36 @@ public sealed class AccountScheduler(TimeProvider? timeProvider = null)
     /// </summary>
     public Lease? PickForImages(
         string providerId, IReadOnlyList<ProviderAccount> accounts,
-        IReadOnlyCollection<string>? exclude = null)
+        IReadOnlyCollection<string>? exclude = null) =>
+        PickForImagesWithRpm(providerId, accounts, exclude, static _ => null).Lease;
+
+    /// <summary>Like <see cref="PickForImages"/>, skipping accounts at their RPM cap and claiming a slot atomically.</summary>
+    public AccountPick PickForImagesWithRpm(
+        string providerId, IReadOnlyList<ProviderAccount> accounts,
+        IReadOnlyCollection<string>? exclude, Func<ProviderAccount, int?> rpmLimitOf)
     {
         var now = _clock.GetUtcNow();
         var usable = accounts
             .Where(a => SubscriptionSupport.IsUsable(a, now) && exclude?.Contains(a.Id) != true)
             .ToList();
-        if (usable.Count == 0) return null;
+        if (usable.Count == 0) return new AccountPick(null, null, null);
 
         lock (_gate)
         {
-            var candidates = usable.Where(a => !IsImageCoolingLocked(a.Id, now)).ToList();
+            var underRpm = usable.Where(a => HasRpmRoomLocked(a.Id, rpmLimitOf(a), now)).ToList();
+            if (underRpm.Count == 0)
+            {
+                var (wait, limit) = SoonestRpmResetLocked(usable, rpmLimitOf, now);
+                return new AccountPick(null, wait, limit);
+            }
+
+            var candidates = underRpm.Where(a => !IsImageCoolingLocked(a.Id, now)).ToList();
             ProviderAccount chosen;
             string reason;
             if (candidates.Count == 0)
             {
-                // Every usable account is cooling on images: try the one whose image cooldown lifts soonest.
-                chosen = usable
+                // Every account with RPM headroom is cooling on images: try the one whose image cooldown lifts soonest.
+                chosen = underRpm
                     .OrderBy(a => _imageCooldowns.GetValueOrDefault(a.Id, DateTimeOffset.MinValue))
                     .ThenBy(a => _imageInflight.GetValueOrDefault(a.Id) / (double)a.KeyWeight)
                     .ThenBy(a => _imageLastSeq.GetValueOrDefault(a.Id))
@@ -183,7 +233,7 @@ public sealed class AccountScheduler(TimeProvider? timeProvider = null)
                     .ThenBy(a => a.CreatedAt)
                     .ThenBy(a => a.Id, StringComparer.Ordinal)
                     .First();
-                reason = usable.Count == 1 ? RankReasons.OnlyOne : RankReasons.Rotate;
+                reason = underRpm.Count == 1 ? RankReasons.OnlyOne : RankReasons.Rotate;
             }
             else if (candidates.Count == 1)
             {
@@ -216,7 +266,91 @@ public sealed class AccountScheduler(TimeProvider? timeProvider = null)
 
             _imageLastSeq[chosen.Id] = ++_imageSeq;
             _imageInflight[chosen.Id] = _imageInflight.GetValueOrDefault(chosen.Id) + 1;
-            return new Lease(this, chosen.Id, reason, images: true);
+            if (rpmLimitOf(chosen) is not null) RecordRpmLocked(chosen.Id, now);
+            return new AccountPick(new Lease(this, chosen.Id, reason, images: true), null, null);
+        }
+    }
+
+    /// <summary>
+    /// Selects the first usable account in failover priority (<paramref name="preferredId"/>, then current, then failover order)
+    /// that still has room under its RPM cap, and atomically takes one RPM slot. Does not modify <see cref="ProviderAccount.IsCurrent"/>
+    /// in storage so transient 1-minute saturation spills over smoothly without mutating persisted state.
+    /// </summary>
+    public AccountSlot TakeFailover(
+        IReadOnlyList<ProviderAccount> accounts, string? preferredId,
+        IReadOnlyCollection<string>? exclude, Func<ProviderAccount, int?> rpmLimitOf)
+    {
+        var now = _clock.GetUtcNow();
+        var usable = accounts
+            .Where(a => SubscriptionSupport.IsUsable(a, now) && exclude?.Contains(a.Id) != true)
+            .ToList();
+        if (usable.Count == 0) return new AccountSlot(null, null, null);
+
+        var ordered = new List<ProviderAccount>(usable.Count);
+        if (preferredId is not null && usable.FirstOrDefault(a => a.Id == preferredId) is { } pref)
+            ordered.Add(pref);
+        if (usable.FirstOrDefault(a => a.IsCurrent && !ordered.Contains(a)) is { } current)
+            ordered.Add(current);
+        foreach (var a in usable)
+            if (!ordered.Contains(a)) ordered.Add(a);
+
+        lock (_gate)
+        {
+            foreach (var a in ordered)
+            {
+                var limit = rpmLimitOf(a);
+                if (!HasRpmRoomLocked(a.Id, limit, now)) continue;
+                if (limit is not null) RecordRpmLocked(a.Id, now);
+                return new AccountSlot(a.Id, null, null);
+            }
+            var (wait, cap) = SoonestRpmResetLocked(ordered, rpmLimitOf, now);
+            return new AccountSlot(null, wait, cap);
+        }
+    }
+
+    /// <summary>
+    /// Takes a slot in <paramref name="accountId"/>'s rolling 1-minute RPM window (used for manual mode and pinned accounts).
+    /// Returns false with <paramref name="retryAfter"/> when <paramref name="limit"/> requests were already sent in the last minute.
+    /// </summary>
+    public bool TryTakeRpmSlot(string accountId, int? limit, out TimeSpan retryAfter)
+    {
+        if (limit is null)
+        {
+            retryAfter = TimeSpan.Zero;
+            return true;
+        }
+        var now = _clock.GetUtcNow();
+        lock (_gate)
+        {
+            TrimRpmLocked(accountId, now);
+            if (_rpm.TryGetValue(accountId, out var q) && q.Count >= limit.Value)
+            {
+                retryAfter = ClampPositive(q.Peek() + RpmWindow - now);
+                return false;
+            }
+            RecordRpmLocked(accountId, now);
+            retryAfter = TimeSpan.Zero;
+            return true;
+        }
+    }
+
+    /// <summary>Read-only check: whether <paramref name="account"/> currently has room under its effective RPM limit.</summary>
+    public bool HasRpmRoom(Provider provider, ProviderAccount account)
+    {
+        var limit = SubscriptionSupport.EffectiveRpmLimit(provider, account);
+        if (limit is null) return true;
+        var now = _clock.GetUtcNow();
+        lock (_gate) return HasRpmRoomLocked(account.Id, limit, now);
+    }
+
+    /// <summary>Requests counted against <paramref name="accountId"/>'s RPM window in the last minute (diagnostics / tests).</summary>
+    public int RpmUsed(string accountId)
+    {
+        var now = _clock.GetUtcNow();
+        lock (_gate)
+        {
+            TrimRpmLocked(accountId, now);
+            return _rpm.TryGetValue(accountId, out var q) ? q.Count : 0;
         }
     }
 
@@ -236,8 +370,9 @@ public sealed class AccountScheduler(TimeProvider? timeProvider = null)
         lock (_gate) _imageCooldowns.Remove(accountId);
     }
 
-    /// <summary>Whether any usable account outside <paramref name="exclude"/> is free of image cooldown right now.</summary>
-    public bool HasImageCandidate(IReadOnlyList<ProviderAccount> accounts, IReadOnlyCollection<string>? exclude = null)
+    /// <summary>Whether any usable account outside <paramref name="exclude"/> is free of image cooldown and under its RPM cap right now.</summary>
+    public bool HasImageCandidate(
+        IReadOnlyList<ProviderAccount> accounts, IReadOnlyCollection<string>? exclude = null, Func<ProviderAccount, int?>? rpmLimitOf = null)
     {
         var now = _clock.GetUtcNow();
         lock (_gate)
@@ -245,7 +380,8 @@ public sealed class AccountScheduler(TimeProvider? timeProvider = null)
             return accounts.Any(a =>
                 SubscriptionSupport.IsUsable(a, now)
                 && exclude?.Contains(a.Id) != true
-                && !IsImageCoolingLocked(a.Id, now));
+                && !IsImageCoolingLocked(a.Id, now)
+                && HasRpmRoomLocked(a.Id, rpmLimitOf?.Invoke(a), now));
         }
     }
 
@@ -345,6 +481,52 @@ public sealed class AccountScheduler(TimeProvider? timeProvider = null)
         while (queue.Count > 0 && now - queue.Peek() > Window) queue.Dequeue();
         return queue.Count;
     }
+
+    private void TrimRpmLocked(string accountId, DateTimeOffset now)
+    {
+        if (!_rpm.TryGetValue(accountId, out var queue)) return;
+        while (queue.Count > 0 && now - queue.Peek() >= RpmWindow) queue.Dequeue();
+        if (queue.Count == 0) _rpm.Remove(accountId);
+    }
+
+    private bool HasRpmRoomLocked(string accountId, int? limit, DateTimeOffset now)
+    {
+        if (limit is null) return true;
+        TrimRpmLocked(accountId, now);
+        return !_rpm.TryGetValue(accountId, out var queue) || queue.Count < limit.Value;
+    }
+
+    private void RecordRpmLocked(string accountId, DateTimeOffset now)
+    {
+        if (!_rpm.TryGetValue(accountId, out var queue))
+            _rpm[accountId] = queue = new Queue<DateTimeOffset>();
+        queue.Enqueue(now);
+    }
+
+    private (TimeSpan Wait, int? Limit) SoonestRpmResetLocked(
+        IReadOnlyList<ProviderAccount> accounts, Func<ProviderAccount, int?> rpmLimitOf, DateTimeOffset now)
+    {
+        var bestWait = RpmWindow;
+        int? bestLimit = null;
+        var found = false;
+        foreach (var a in accounts)
+        {
+            if (rpmLimitOf(a) is not { } cap) continue;
+            TrimRpmLocked(a.Id, now);
+            var wait = _rpm.TryGetValue(a.Id, out var q) && q.Count > 0
+                ? ClampPositive(q.Peek() + RpmWindow - now)
+                : TimeSpan.FromSeconds(1);
+            if (!found || wait < bestWait)
+            {
+                bestWait = wait;
+                bestLimit = cap;
+                found = true;
+            }
+        }
+        return (bestWait, bestLimit);
+    }
+
+    private static TimeSpan ClampPositive(TimeSpan span) => span > TimeSpan.Zero ? span : TimeSpan.FromSeconds(1);
 
     /// <summary>Drops idle bindings and, past <see cref="MaxBindings"/>, the least recently used. Call under the lock.</summary>
     private void SweepBindings(DateTimeOffset now)

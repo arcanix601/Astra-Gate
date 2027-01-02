@@ -31,8 +31,14 @@ services:
       # Outbound proxy for upstream providers:
       # HTTPS_PROXY: http://proxy:3128
       # NO_PROXY: localhost,127.0.0.1
+      # Bridge clients, Skills, tools and the resource library to the Docker host (issue #72):
+      # ASTRA_ALLOW_HOST_ADMIN: "true"
+      # ASTRA_HOST_HOME: /host-home
+      # ASTRA_HOST_OS: linux   # match the host OS: linux | osx | windows
     volumes:
       - astra-data:/data
+      # Uncomment with ASTRA_HOST_HOME above to mount the host user's home directory:
+      # - ${HOME}:/host-home
     # Upstreams on the Docker host (e.g. Ollama) are reachable as host.docker.internal; on Linux add:
     # extra_hosts: ["host.docker.internal:host-gateway"]
 

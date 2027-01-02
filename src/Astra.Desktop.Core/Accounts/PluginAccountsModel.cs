@@ -123,6 +123,22 @@ public sealed class PluginAccountsModel : ModelBase
         catch (Exception e) when (e is not OperationCanceledException) { _feedback.Error(AccountRules.ErrorText(e)); }
     }
 
+    /// <summary>Changes the provider's default per-account RPM limit (0 = unlimited).</summary>
+    public async Task<bool> SetAccountRpmLimitAsync(int rpmLimit)
+    {
+        try
+        {
+            await _api.UpdatePolicyAsync(Provider.Id, new SubscriptionPolicyPatch(null, null, null, rpmLimit));
+            _feedback.Success(Loc.T("providers.subscription.policy.rpmSaved"));
+            return true;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            _feedback.Error(AccountRules.ErrorText(e));
+            return false;
+        }
+    }
+
     /// <summary>Signs a sign-in out (after a confirmation).</summary>
     public async Task SignOutAsync(ProviderAccountDto a)
     {

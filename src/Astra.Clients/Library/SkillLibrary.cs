@@ -74,8 +74,9 @@ public sealed partial class SkillLibrary(ClientEnvironment env, AstraPaths paths
 
     private static string NormalizePath(string path) => Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
-    private static bool RequiresCopy(LibraryPlacementRecord p)
+    private bool RequiresCopy(LibraryPlacementRecord p)
     {
+        if (env.CopySkillPlacements) return true;
         if (p.Target != SkillTargets.Project) return SkillPlaces.UsesCopy(p.Target);
         if (p.Project.Length == 0 || Path.GetDirectoryName(p.Path) is not { } parent) return false;
         return SkillPlaces.ProjectUsesCopy(Path.GetRelativePath(p.Project, parent));
@@ -242,7 +243,7 @@ public sealed partial class SkillLibrary(ClientEnvironment env, AstraPaths paths
             if (await ledger.GetSkillAsync(name, ct) is null || !Directory.Exists(SkillDir(name)))
                 throw new SkillLibraryException($"No Skill named '{name}'", SkillFailure.NotFound);
             if (!Directory.Exists(project)) throw new SkillLibraryException("That project directory does not exist", SkillFailure.NotFound);
-            var copyOnly = SkillPlaces.ProjectUsesCopy(dir);
+            var copyOnly = env.CopySkillPlacements || SkillPlaces.ProjectUsesCopy(dir);
             if (existing is not null)
             {
                 var held = Inspect(existing);
@@ -277,7 +278,7 @@ public sealed partial class SkillLibrary(ClientEnvironment env, AstraPaths paths
         var existing = await ledger.ListPlacementsAsync(name, ct);
         var target = TargetFor(place);
         var path = PathOf(target, name);
-        var copyOnly = target != SkillTargets.Shared && place.CopyOnly;
+        var copyOnly = env.CopySkillPlacements || (target != SkillTargets.Shared && place.CopyOnly);
         if (existing.FirstOrDefault(p => p.Path == path) is { } have)
         {
             var held = Inspect(have);
@@ -595,7 +596,7 @@ public sealed partial class SkillLibrary(ClientEnvironment env, AstraPaths paths
         foreach (var loc in f.Locations)
         {
             FsLinks.DeleteTree(loc.Path);
-            var how = FsLinks.Create(loc.Path, libraryDir, SkillPlaces.UsesCopy(loc.Target));
+            var how = FsLinks.Create(loc.Path, libraryDir, env.CopySkillPlacements || SkillPlaces.UsesCopy(loc.Target));
             await ledger.UpsertPlacementAsync(new LibraryPlacementRecord
             {
                 Path = loc.Path, SkillName = f.Name, Target = loc.Target, How = how,

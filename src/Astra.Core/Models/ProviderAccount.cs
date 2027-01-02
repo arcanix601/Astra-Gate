@@ -112,12 +112,30 @@ public sealed class ProviderAccount
     /// <summary>Largest <see cref="KeyWeight"/>.</summary>
     public const int MaxKeyWeight = 1000;
 
+    /// <summary>Default per-account RPM limit for OAuth subscription providers (e.g. GitHub Copilot, Claude, Codex).</summary>
+    public const int DefaultSubscriptionRpm = 50;
+
+    /// <summary>Largest configurable per-account RPM limit.</summary>
+    public const int MaxRpmLimit = 100_000;
+
+    /// <summary>Key in <see cref="Extra"/> holding a per-account RPM override (0 = unlimited; &gt; 0 = requests per minute).</summary>
+    public const string RpmLimitExtraKey = "rpm_limit";
+
     /// <summary>
     /// Share of balanced traffic an API key takes (<c>extra.weight</c>, 1..<see cref="MaxKeyWeight"/>; default 1). The balanced
     /// scheduler picks the usable account with the least load per weight, so a weight-3 key carries about three times a weight-1 one.
     /// </summary>
     public int KeyWeight =>
         Extra["weight"] is JsonValue v && v.TryGetValue<int>(out var w) ? Math.Clamp(w, 1, MaxKeyWeight) : 1;
+
+    /// <summary>
+    /// This account's own requests-per-minute override (<c>extra.rpm_limit</c>): <c>null</c> inherits the provider's default,
+    /// <c>0</c> disables RPM limiting for this account, and a positive integer caps requests per minute.
+    /// </summary>
+    public int? RpmLimit =>
+        Extra[RpmLimitExtraKey] is JsonValue v && v.TryGetValue<int>(out var rpm) && rpm >= 0
+            ? Math.Min(rpm, MaxRpmLimit)
+            : null;
 
     /// <summary>The only protocol this API key is used for (<c>extra.protocol</c>); null = every protocol of the provider.</summary>
     public ApiProtocol? KeyProtocol =>

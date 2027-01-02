@@ -61,8 +61,9 @@ public sealed record SignedInDto(bool SignedIn);
 /// <param name="Required">Whether this request needs a signed-in session (not from this machine: from the network, or through a tunnel).</param>
 /// <param name="Remote">Whether this request came through Cloudflare (a tunnel) rather than from this machine or network.</param>
 /// <param name="AdminBlocked">Remote, and the tunnel settings keep the admin UI local: signing in would not help.</param>
+/// <param name="HostAdmin">Whether this caller may use host-level admin features (local loopback, or <c>ASTRA_ALLOW_HOST_ADMIN=true</c> for a Docker host).</param>
 /// <summary>Body of <c>GET /api/auth/status</c>.</summary>
-public sealed record AuthStatusDto(bool Required, bool SignedIn, bool Remote = false, bool AdminBlocked = false);
+public sealed record AuthStatusDto(bool Required, bool SignedIn, bool Remote = false, bool AdminBlocked = false, bool HostAdmin = false);
 
 /// <summary>Body of <c>POST /api/auth/login</c>.</summary>
 public sealed record LoginRequest(string Password);

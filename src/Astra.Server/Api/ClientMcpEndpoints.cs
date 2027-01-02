@@ -1,4 +1,4 @@
-using Astra.Gateway.Http;
+using Astra.Server.Security;
 
 namespace Astra.Server.Api;
 
@@ -27,6 +27,6 @@ public static class ClientMcpEndpoints
 
     private static void RequireLocal(HttpContext ctx)
     {
-        if (!RequestOrigin.IsLocal(ctx)) throw new AdminApiException(403, "The MCP entry in a client can only be written or removed on this machine");
+        if (!HostAdminOrigin.IsAllowed(ctx)) throw new AdminApiException(403, "The MCP entry in a client can only be written or removed on this machine");
     }
 }

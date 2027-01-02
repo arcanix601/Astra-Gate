@@ -1,4 +1,4 @@
-using Astra.Gateway.Http;
+using Astra.Server.Security;
 
 namespace Astra.Server.Api;
 
@@ -15,7 +15,7 @@ public static class ResourceLibraryEndpoints
             var kind = ResourceLibraryService.KindOf(segment)!;
             var group = app.MapGroup("/api/library/" + segment).AddEndpointFilter<AdminApiErrorFilter>();
             group.MapGet("", async (HttpContext ctx, ResourceLibraryService svc, CancellationToken ct) =>
-                Results.Ok(await svc.StateAsync(kind, RequestOrigin.IsLocal(ctx), ct)));
+                Results.Ok(await svc.StateAsync(kind, HostAdminOrigin.IsAllowed(ctx), ct)));
             group.MapPost("", async (HttpContext ctx, ResourceInputDto body, bool? force, ResourceLibraryService svc, CancellationToken ct) =>
             {
                 RequireLocal(ctx);
@@ -56,6 +56,6 @@ public static class ResourceLibraryEndpoints
 
     private static void RequireLocal(HttpContext ctx)
     {
-        if (!RequestOrigin.IsLocal(ctx)) throw new AdminApiException(403, "The library writes files into client directories, so it can only be changed on this machine");
+        if (!HostAdminOrigin.IsAllowed(ctx)) throw new AdminApiException(403, "The library writes files into client directories, so it can only be changed on this machine");
     }
 }

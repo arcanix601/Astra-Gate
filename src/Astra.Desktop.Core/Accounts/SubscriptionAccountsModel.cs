@@ -434,8 +434,27 @@ public sealed class SubscriptionAccountsModel : ModelBase
         return ok;
     }
 
+    /// <summary>Saves the account's own RPM override (null = follow provider default, 0 = unlimited, &gt; 0 = cap); a toast says so.</summary>
+    public async Task<bool> SaveRpmLimitAsync(ProviderAccountDto a, int? rpmLimit)
+    {
+        var patch = rpmLimit is { } cap
+            ? new AccountPatch(null, null, null, RpmLimit: cap)
+            : new AccountPatch(null, null, null, ClearRpmLimit: true);
+        var ok = await Try(() => _api.UpdateAsync(Provider.Id, a.Id, patch));
+        if (ok) _feedback.Success(Loc.T("providers.accounts.rpmSaved"));
+        return ok;
+    }
+
     /// <summary>Changes how requests pick between accounts.</summary>
     public Task SetSwitchModeAsync(string mode) => Try(() => _api.UpdatePolicyAsync(Provider.Id, new SubscriptionPolicyPatch(null, mode, null)));
+
+    /// <summary>Changes the provider's default per-account RPM limit (0 = unlimited); a toast says so.</summary>
+    public async Task<bool> SetAccountRpmLimitAsync(int rpmLimit)
+    {
+        var ok = await Try(() => _api.UpdatePolicyAsync(Provider.Id, new SubscriptionPolicyPatch(null, null, null, rpmLimit)));
+        if (ok) _feedback.Success(Loc.T("providers.subscription.policy.rpmSaved"));
+        return ok;
+    }
 
     // ---- bulk ----
 

@@ -1,7 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
-using Astra.Gateway.Http;
 using Astra.Gateway.Pipeline;
+using Astra.Server.Security;
 
 namespace Astra.Server.Api;
 
@@ -74,7 +74,7 @@ public static class McpEndpoints
 
     private static void RequireAdminOrigin(HttpContext ctx, McpService mcp)
     {
-        if (!RequestOrigin.IsLocal(ctx) && !mcp.AllowRemoteAdmin)
+        if (!HostAdminOrigin.IsAllowed(ctx) && !mcp.AllowRemoteAdmin)
             throw new AdminApiException(403, "MCP servers can only be added, changed or tested on this machine (or turn on \"allow remote admin\" in the MCP gateway settings)");
     }
 }

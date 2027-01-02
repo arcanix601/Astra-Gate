@@ -18,7 +18,7 @@ public sealed class ClientEnvironment
 
     public ClientEnvironment(string homeDirectory, string os, Func<string, string?>? environmentVariableLookup = null,
         IReadOnlyList<string>? extraToolDirectories = null, IReadOnlyList<string>? applicationDirectories = null,
-        bool readLoginShellPath = false)
+        bool readLoginShellPath = false, bool copySkillPlacements = false)
     {
         HomeDirectory = homeDirectory;
         Os = os;
@@ -26,25 +26,52 @@ public sealed class ClientEnvironment
         ExtraToolDirectories = extraToolDirectories ?? [];
         ApplicationDirectories = applicationDirectories ?? [];
         _readLoginShellPath = readLoginShellPath;
+        CopySkillPlacements = copySkillPlacements;
     }
 
-    /// <summary>The real machine environment (never used by tests).</summary>
-    public static ClientEnvironment Real
+    /// <summary>
+    /// The real machine environment (never used by tests). In Docker, <c>ASTRA_HOST_HOME</c> points client / Skill / library
+    /// detection at the bind-mounted host home directory, <c>ASTRA_HOST_OS</c> (<c>osx</c> | <c>linux</c> | <c>windows</c>) selects
+    /// the host's config layout, and Skill placements switch to managed copies so links never point at container-only paths.
+    /// </summary>
+    public static ClientEnvironment Real => FromEnvironment(
+        Environment.GetEnvironmentVariable,
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "osx" : "linux");
+
+    /// <summary>Builds a production <see cref="ClientEnvironment"/> from the process environment (testable without mutating real env vars).</summary>
+    public static ClientEnvironment FromEnvironment(Func<string, string?> lookup, string defaultHome, string defaultOs)
     {
-        get
-        {
-            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            var os = OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "osx" : "linux";
-            IReadOnlyList<string> apps = os switch
+        var hostHomeRaw = lookup("ASTRA_HOST_HOME")?.Trim();
+        var hostHome = !string.IsNullOrEmpty(hostHomeRaw) && Path.IsPathRooted(hostHomeRaw) ? hostHomeRaw : null;
+        var home = hostHome ?? defaultHome;
+        var os = NormalizeHostOs(lookup("ASTRA_HOST_OS")) ?? defaultOs;
+        var inContainer = string.Equals(lookup("DOTNET_RUNNING_IN_CONTAINER"), "true", StringComparison.OrdinalIgnoreCase);
+        var hostBridged = hostHome is not null || inContainer;
+        IReadOnlyList<string> apps = hostBridged
+            ? []
+            : os switch
             {
                 "osx" => ["/Applications", Path.Combine(home, "Applications")],
-                "windows" => Environment.GetEnvironmentVariable("LOCALAPPDATA") is { Length: > 0 } local ? [local] : [],
+                "windows" => lookup("LOCALAPPDATA") is { Length: > 0 } local ? [local] : [],
                 _ => [],
             };
-            return new ClientEnvironment(home, os, Environment.GetEnvironmentVariable,
-                CommonToolDirectories(home, os, Environment.GetEnvironmentVariable), apps, readLoginShellPath: true);
-        }
+        return new ClientEnvironment(
+            home, os, lookup,
+            CommonToolDirectories(home, os, lookup),
+            apps,
+            readLoginShellPath: !hostBridged,
+            copySkillPlacements: hostBridged);
     }
+
+    /// <summary>Normalizes <c>ASTRA_HOST_OS</c> (<c>osx</c>/<c>macos</c>/<c>darwin</c>, <c>linux</c>, <c>windows</c>/<c>win32</c>).</summary>
+    public static string? NormalizeHostOs(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "osx" or "macos" or "darwin" => "osx",
+        "linux" => "linux",
+        "windows" or "win32" or "win" => "windows",
+        _ => null,
+    };
 
     /// <summary>
     /// Where CLI clients and npm usually live even when they are missing from PATH: a desktop app launched from
@@ -85,6 +112,12 @@ public sealed class ClientEnvironment
 
     /// <summary>"osx", "linux" or "windows".</summary>
     public string Os { get; }
+
+    /// <summary>
+    /// True when Skill placements must use managed copies instead of symlinks into <c>~/.astra/library/skills</c>
+    /// (Docker containers / <c>ASTRA_HOST_HOME</c>, where container paths do not exist on the host machine).
+    /// </summary>
+    public bool CopySkillPlacements { get; }
 
     public string? GetEnvironmentVariable(string name) => _lookup(name);
 

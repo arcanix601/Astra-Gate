@@ -1,8 +1,11 @@
+using System.Globalization;
 using Astra.Desktop.Components.Kit;
 using Astra.Desktop.Core.Accounts;
+using Astra.Desktop.Core.I18n;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using TKCode.Arc;
@@ -170,5 +173,75 @@ internal static class AccountsUi
         }
         Avalonia.Automation.AutomationProperties.SetName(grid, bar.Label);
         return grid;
+    }
+}
+
+/// <summary>Compact inline editor for a provider's default per-account RPM limit (0 = unlimited; web <c>AccountRpmControl</c>).</summary>
+internal sealed class AccountRpmPicker : UserControl
+{
+    private readonly Func<int, Task<bool>> _save;
+    private readonly TextBlock _label;
+    private readonly Input _input;
+    private readonly ArcButton _button;
+    private int _saved = -1;
+    private bool _saving;
+
+    public AccountRpmPicker(Func<int, Task<bool>> save)
+    {
+        _save = save;
+        _label = AccountsUi.Text(Loc.T("providers.subscription.policy.rpmLimit"), 11.5, ArcDesignTokenKind.TextSecondary);
+        _label.VerticalAlignment = VerticalAlignment.Center;
+        _input = new Input { Width = 76, Placeholder = "0", VerticalAlignment = VerticalAlignment.Center };
+        Avalonia.Automation.AutomationProperties.SetName(_input, Loc.T("providers.subscription.policy.rpmLimit"));
+        _input.TextChanged += (_, _) => Sync();
+        _input.KeyDown += (_, e) => { if (e.Key == Key.Enter) _ = CommitAsync(); };
+        _button = AccountsUi.Button(Loc.T("common.save"), () => _ = CommitAsync());
+        _button.IsVisible = false;
+        Content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center,
+            Children = { _label, _input, _button },
+        };
+    }
+
+    /// <summary>Updates the saved value shown (preserving unsaved typing while it stays the same saved value).</summary>
+    public void SetValue(int value)
+    {
+        _label.Text = Loc.T("providers.subscription.policy.rpmLimit");
+        Avalonia.Automation.AutomationProperties.SetName(_input, _label.Text);
+        _button.Content = Loc.T("common.save");
+        if (value != _saved)
+        {
+            _saved = value;
+            _input.Text = value.ToString(CultureInfo.InvariantCulture);
+        }
+        Sync();
+    }
+
+    private bool TryParsed(out int value)
+    {
+        var raw = (_input.Text ?? "").Trim();
+        if (int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out value) && value is >= 0 and <= AccountRules.MaxRpmLimit)
+            return true;
+        value = 0;
+        return false;
+    }
+
+    private void Sync()
+    {
+        var dirty = (_input.Text ?? "").Trim() != _saved.ToString(CultureInfo.InvariantCulture);
+        _button.IsVisible = dirty || _saving;
+        _button.IsEnabled = dirty && TryParsed(out _) && !_saving;
+        _button.IsLoading = _saving;
+    }
+
+    private async Task CommitAsync()
+    {
+        if (_saving || !TryParsed(out var value) || value == _saved) return;
+        _saving = true;
+        Sync();
+        await _save(value);
+        _saving = false;
+        Sync();
     }
 }

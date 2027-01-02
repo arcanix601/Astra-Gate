@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Astra.Api.Contracts;
 using Astra.Core;
+using Astra.Desktop.Components.Accounts;
 using Astra.Desktop.Components.Kit;
 using Astra.Desktop.Core.Accounts;
 using Astra.Desktop.Core.I18n;
@@ -101,7 +102,7 @@ public sealed class ProviderKeyListView : UserControl
     {
         WatchWhenPool();
         var list = Pool ? _keys.Keys.Data ?? [] : [];
-        var signature = string.Join('|', Pool, Json.SerializeApi(list), Policy?.SwitchMode, _api.Usage.Data is { } u ? Json.SerializeApi(u) : "", Loc.Language,
+        var signature = string.Join('|', Pool, Json.SerializeApi(list), Policy?.SwitchMode, Policy?.AccountRpmLimit, _api.Usage.Data is { } u ? Json.SerializeApi(u) : "", Loc.Language,
             _provider.Endpoints.Count);
         if (signature == _sig) return;
         _sig = signature;
@@ -130,9 +131,17 @@ public sealed class ProviderKeyListView : UserControl
         var picker = PdUi.Choice(
             Astra.Desktop.Core.Accounts.SubscriptionAccountsModel.SwitchModeOptions(),
             mode, m => _ = RunAsync(() => _accounts.UpdatePolicyAsync(_provider.Id, new SubscriptionPolicyPatch(null, m, null))), 170, Loc.T("providers.subscription.policy.switchMode"));
+        var rpm = new AccountRpmPicker(async cap =>
+        {
+            var ok = await PdRun.TryAsync(_ctx, () => _accounts.UpdatePolicyAsync(_provider.Id, new SubscriptionPolicyPatch(null, null, null, cap)));
+            if (ok) _ctx.Feedback.Success(Loc.T("providers.subscription.policy.rpmSaved"));
+            return ok;
+        });
+        rpm.SetValue(Policy?.AccountRpmLimit ?? 0);
+        var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, VerticalAlignment = VerticalAlignment.Center, Children = { picker, rpm } };
         var add = PdUi.Button(Loc.T("providers.keys.add"), PdUi.Look.Primary, LucideIconKind.Plus, click: () => OpenSheet(null));
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 12, Margin = new Thickness(16, 12) };
-        header.Children.Add(picker);
+        header.Children.Add(left);
         Grid.SetColumn(add, 2);
         header.Children.Add(add);
         group.Rows.Add(header);
@@ -152,6 +161,7 @@ public sealed class ProviderKeyListView : UserControl
         if (k.IsCurrent && manual) title.Children.Add(PdUi.Badge(Loc.T("providers.keys.current"), Tone.Accent));
         if (k.Protocol is { } p && ApiProtocols.TryParse(p, out var protocol)) title.Children.Add(PdUi.Badge(ProviderKeyLogic.ProtocolName(protocol)));
         if (k.Weight > 1) title.Children.Add(PdUi.Badge("×" + k.Weight));
+        if (k.RpmLimit is { } rpm) title.Children.Add(PdUi.Badge(rpm > 0 ? Loc.T("providers.keys.rpmBadge", ("n", rpm)) : Loc.T("providers.keys.rpmUnlimitedBadge")));
         if (!string.IsNullOrEmpty(k.HttpProxy)) title.Children.Add(PdUi.Badge(Loc.T("providers.keys.proxyBadge")));
 
         var stateText = state switch
@@ -205,19 +215,21 @@ public sealed class ProviderKeyListView : UserControl
     private void OpenSheet(ProviderAccountDto? key)
     {
         _sheet ??= new ProviderKeySheet(_ctx, _keys);
-        _sheet.Show(_provider, key);
+        _sheet.Show(_provider, key, Policy?.AccountRpmLimit ?? 0);
     }
 }
 
-/// <summary>Add or change one key (web <c>KeySheet</c>): name, secret, protocol limit, weight, own proxy and a note.</summary>
+/// <summary>Add or change one key (web <c>KeySheet</c>): name, secret, protocol limit, weight, RPM, own proxy and a note.</summary>
 public sealed class ProviderKeySheet : PdSheet
 {
     private readonly PageContext _ctx;
     private readonly ProviderKeysApi _keys;
     private ProviderDto? _provider;
     private ProviderAccountDto? _existing;
+    private int _defaultRpm;
     private string _name = "", _secret = "", _protocol = "", _proxy = "", _notes = "";
     private decimal? _weight = 1;
+    private decimal? _rpmLimit;
     private ArcButton? _save;
 
     /// <summary>The (closed) sheet.</summary>
@@ -228,20 +240,22 @@ public sealed class ProviderKeySheet : PdSheet
     }
 
     /// <summary>Opens to add a key (<paramref name="key"/> null) or change <paramref name="key"/>.</summary>
-    public void Show(ProviderDto provider, ProviderAccountDto? key)
+    public void Show(ProviderDto provider, ProviderAccountDto? key, int defaultRpm = 0)
     {
         _provider = provider;
         _existing = key;
+        _defaultRpm = defaultRpm;
         _name = key?.DisplayName ?? "";
         _secret = "";
         _protocol = key?.Protocol ?? "";
         _weight = key?.Weight ?? 1;
+        _rpmLimit = key?.RpmLimit;
         _proxy = key?.HttpProxy ?? "";
         _notes = key?.Notes ?? "";
         Show();
     }
 
-    private bool CanSave => ProviderKeyLogic.WeightOk(_weight) && (_existing is not null || _secret.Trim().Length > 0);
+    private bool CanSave => ProviderKeyLogic.WeightOk(_weight) && ProviderKeyLogic.RpmOk(_rpmLimit) && (_existing is not null || _secret.Trim().Length > 0);
 
     /// <inheritdoc />
     protected override void Build()
@@ -257,6 +271,8 @@ public sealed class ProviderKeySheet : PdSheet
         var protocol = PdUi.Choice(protocols, _protocol, v => _protocol = v, name: Loc.T("providers.keys.protocol"));
         protocol.HorizontalAlignment = HorizontalAlignment.Stretch;
         var weight = PdUi.Number(_weight, v => { _weight = v; Enable(); }, 112, Loc.T("providers.keys.weight"), integer: true, minimum: 1);
+        var rpmFallback = AccountRules.RpmFallbackText(_defaultRpm);
+        var rpm = PdUi.Number(_rpmLimit, v => { _rpmLimit = v; Enable(); }, 144, Loc.T("providers.keys.rpm"), integer: true, minimum: 0);
         var proxy = PdUi.TextBox(_proxy, v => _proxy = v, null, mono: true, name: Loc.T("providers.keys.proxy"), placeholder: "http://127.0.0.1:7890");
         proxy.HorizontalAlignment = HorizontalAlignment.Stretch;
         var notes = PdUi.Area(_notes, v => _notes = v, null, 64);
@@ -266,6 +282,7 @@ public sealed class ProviderKeySheet : PdSheet
             PdUi.Field(Loc.T("providers.apiKey"), secret, _existing is null ? null : Loc.T("providers.keys.replaceHint", ("mask", _existing.KeyMasked ?? "••••"))),
             PdUi.Field(Loc.T("providers.keys.protocol"), protocol, Loc.T("providers.keys.protocolHint")),
             PdUi.Field(Loc.T("providers.keys.weight"), weight, Loc.T("providers.keys.weightHint")),
+            PdUi.Field(Loc.T("providers.keys.rpm"), rpm, Loc.T("providers.keys.rpmHint", ("fallback", rpmFallback))),
             PdUi.Field(Loc.T("providers.keys.proxy"), proxy, Loc.T("providers.keys.proxyHint")),
             PdUi.Field(Loc.T("providers.keys.notes"), notes));
         _save = PdUi.Button(Loc.T("common.save"), PdUi.Look.Primary, click: () => _ = SaveAsync());
@@ -283,10 +300,12 @@ public sealed class ProviderKeySheet : PdSheet
         var ok = await PdRun.TryAsync(_ctx, () => _existing is null
             ? _keys.AddAsync(new ProviderKeyAdd(
                 _secret.Trim(), _name.Trim() is { Length: > 0 } n ? n : null, _protocol.Length > 0 ? _protocol : null,
-                _weight is > 1 ? (int)_weight : null, _proxy.Trim() is { Length: > 0 } px ? px : null, _notes.Trim() is { Length: > 0 } no ? no : null))
+                _weight is > 1 ? (int)_weight : null, _proxy.Trim() is { Length: > 0 } px ? px : null, _notes.Trim() is { Length: > 0 } no ? no : null,
+                RpmLimit: _rpmLimit is { } addRpm ? (int)addRpm : null))
             : _keys.PatchAsync(_existing.Id, new ProviderKeyPatch(
                 _name.Trim() is { Length: > 0 } en ? en : _existing.DisplayName, _secret.Trim() is { Length: > 0 } s ? s : null, null, _protocol,
-                (int)(_weight ?? 1), _proxy.Trim(), _notes.Trim())), _save);
+                (int)(_weight ?? 1), _proxy.Trim(), _notes.Trim(),
+                RpmLimit: _rpmLimit is { } patchRpm ? (int)patchRpm : null, ClearRpmLimit: _rpmLimit is null ? true : null)), _save);
         if (ok) Close();
     }
 }

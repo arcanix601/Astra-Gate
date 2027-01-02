@@ -93,6 +93,7 @@ public sealed class ProviderBackupService(AstraDatabase db, ProviderTemplateCata
                     if (k.KeyWeight != 1) entry["weight"] = k.KeyWeight;
                     if (k.HttpProxy is not null) entry["http_proxy"] = k.HttpProxy;
                     if (k.KeyNotes is not null) entry["notes"] = k.KeyNotes;
+                    if (k.RpmLimit is { } rpm) entry["rpm_limit"] = rpm;
                     Push(keys, entry);
                 }
                 if (keys.Count > 0) item["keys"] = keys;
@@ -182,7 +183,7 @@ public sealed class ProviderBackupService(AstraDatabase db, ProviderTemplateCata
             if (pooled)
                 foreach (var k in plan.Keys)
                     await ProviderKeys.AddAsync(db, secrets, provider, new ProviderKeyAdd(
-                        k.Key, k.Name, k.Protocol, k.Weight, k.HttpProxy, k.Notes, k.Enabled), ct);
+                        k.Key, k.Name, k.Protocol, k.Weight, k.HttpProxy, k.Notes, k.Enabled, k.RpmLimit), ct);
             existing.Add(new ExistingProvider(provider.Id, provider.Name, ImportService.KeyHash(plan.Key), Urls(provider)));
             Push(added, new JsonObject { ["id"] = provider.Id, ["name"] = provider.Name });
         }
@@ -219,7 +220,7 @@ public sealed class ProviderBackupService(AstraDatabase db, ProviderTemplateCata
         public string? Key => (Keys.FirstOrDefault(k => k.Enabled) ?? Keys.FirstOrDefault())?.Key;
     }
 
-    private sealed record PlannedKey(string Key, string? Name, bool Enabled, string? Protocol, int? Weight, string? HttpProxy, string? Notes);
+    private sealed record PlannedKey(string Key, string? Name, bool Enabled, string? Protocol, int? Weight, string? HttpProxy, string? Notes, int? RpmLimit = null);
 
     private (string Mode, List<Planned> Items) Plan(JsonObject body)
     {
@@ -317,8 +318,9 @@ public sealed class ProviderBackupService(AstraDatabase db, ProviderTemplateCata
                         keyProxy = null;
                         ignored.Add("key-proxy");
                     }
+                    var rpmLimit = entry["rpm_limit"] is JsonValue rv && rv.TryGetValue<int>(out var r) && r is >= 0 and <= ProviderAccount.MaxRpmLimit ? r : (int?)null;
                     keys.Add(new PlannedKey(secret, Text(entry["name"]), !(entry["enabled"] is JsonValue ke && ke.TryGetValue<bool>(out var kon) && !kon),
-                        keyProtocol, weight, keyProxy, Text(entry["notes"])));
+                        keyProtocol, weight, keyProxy, Text(entry["notes"]), rpmLimit));
                 }
             else if (Secret(item) is { } single) keys.Add(new PlannedKey(single, null, true, null, null, null, null));
 

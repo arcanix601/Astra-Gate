@@ -1,5 +1,5 @@
 using System.Text.Json.Nodes;
-using Astra.Gateway.Http;
+using Astra.Server.Security;
 
 namespace Astra.Server.Api;
 
@@ -58,6 +58,6 @@ public static class ToolsEndpoints
 
     private static void RequireLocal(HttpContext ctx)
     {
-        if (!RequestOrigin.IsLocal(ctx)) throw new AdminApiException(403, "This can only be done on the machine Astra runs on");
+        if (!HostAdminOrigin.IsAllowed(ctx)) throw new AdminApiException(403, "This can only be done on the machine Astra runs on");
     }
 }

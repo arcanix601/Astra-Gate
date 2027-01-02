@@ -36,6 +36,8 @@ public static class ProviderFailover
             OperationCanceledException => new(true, ProviderOutcome.Timeout),
             // An account-based provider with no usable sign-in (SendAsync turns that into a 401).
             GatewayException { Status: 401 } => new(true, ProviderOutcome.AuthRejected),
+            // Every usable account of this provider reached its local RPM cap: fail over to the next provider.
+            GatewayException { Status: 429, RecordErrorType: AccountRpmLimitType } => new(true, ProviderOutcome.RateLimited),
             // The provider's first-byte timeout (settings.first_byte_timeout_sec) ran out.
             GatewayException { Status: 504, Type: FirstByteTimeoutType } => new(true, ProviderOutcome.Timeout),
             _ => null,
@@ -44,4 +46,7 @@ public static class ProviderFailover
 
     /// <summary><see cref="GatewayException.Type"/> of an attempt that got no response headers within the provider's first-byte timeout.</summary>
     public const string FirstByteTimeoutType = "first_byte_timeout";
+
+    /// <summary><see cref="GatewayException.RecordErrorType"/> when every eligible account on a provider hit its RPM limit.</summary>
+    public const string AccountRpmLimitType = "account_rpm_limit";
 }

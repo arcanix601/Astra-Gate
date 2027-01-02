@@ -31,6 +31,14 @@ public sealed class ServerOptions
     [JsonIgnore] public bool PluginsOff { get; set; }
 
     /// <summary>
+    /// <c>ASTRA_ALLOW_HOST_ADMIN=true</c>: lets a signed-in admin session from a non-loopback, non-tunnel origin (such as a
+    /// browser on the Docker host reaching the container over the bridge network) use local-only features — Skills, the
+    /// resource library, built-in tools, client/local MCP, backups and sync (issue #72). Does not relax session login or
+    /// gateway token requirements, and never applies to Cloudflare Tunnel remote visitors.
+    /// </summary>
+    [JsonIgnore] public bool AllowHostAdmin { get; set; }
+
+    /// <summary>
     /// ASTRA_UPDATER_URL: the container updater (a Watchtower HTTP API, e.g. <c>http://updater:8080</c>) Astra asks to pull its
     /// image and recreate its container when the feed offers a newer version (<see cref="ContainerUpdater"/>). Null = none.
     /// </summary>
@@ -134,6 +142,8 @@ public sealed class ServerOptions
             StrictPort = strict.ToLowerInvariant() is "1" or "true" or "yes" or "on";
         if (Nonblank(get("ASTRA_PLUGINS")) is { } plugins)
             PluginsOff = plugins.ToLowerInvariant() is "0" or "false" or "no" or "off";
+        if (Nonblank(get("ASTRA_ALLOW_HOST_ADMIN")) is { } hostAdmin)
+            AllowHostAdmin = hostAdmin.ToLowerInvariant() is "1" or "true" or "yes" or "on";
 
         if (Nonblank(get("ASTRA_UPDATER_URL")) is { } updater)
         {

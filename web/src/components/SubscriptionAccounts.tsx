@@ -424,11 +424,28 @@ export function SubscriptionAccounts({ provider }: { provider: Provider }) {
             {t('providers.accounts.providerProxy', { proxy: provider.httpProxy || t('providers.accounts.proxyFallbackSystem') })}
           </span>
         </div>
-        {policy.data && <SwitchModePicker policy={policy.data} onChange={(switchMode) => updatePolicy.mutate({ switchMode }, { onError: (e) => toast(errorText(e), 'error') })} />}
+        {policy.data && (
+          <div className="flex flex-wrap items-center gap-2">
+            <AccountRpmControl
+              value={policy.data.accountRpmLimit ?? 0}
+              pending={updatePolicy.isPending}
+              onSave={(accountRpmLimit) =>
+                updatePolicy.mutate(
+                  { accountRpmLimit },
+                  { onSuccess: () => toast(t('providers.subscription.policy.rpmSaved'), 'success'), onError: (e) => toast(errorText(e), 'error') },
+                )
+              }
+            />
+            <SwitchModePicker policy={policy.data} onChange={(switchMode) => updatePolicy.mutate({ switchMode }, { onError: (e) => toast(errorText(e), 'error') })} />
+          </div>
+        )}
       </div>
       {policy.data && (
         <p className="-mt-1 mb-3 px-1 text-[11px] text-[var(--text-muted)]">
-          {t(switchModeDetailKey(policy.data.switchMode))}
+          {t(switchModeDetailKey(policy.data.switchMode))}{' '}
+          {(policy.data.accountRpmLimit ?? 0) > 0
+            ? t('providers.subscription.policy.rpmLimitDetail', { n: policy.data.accountRpmLimit ?? 0 })
+            : t('providers.subscription.policy.rpmUnlimitedDetail')}
         </p>
       )}
 
@@ -552,6 +569,7 @@ export function SubscriptionAccounts({ provider }: { provider: Provider }) {
       <SubscriptionAccountDetail
         provider={provider}
         account={detail}
+        defaultRpm={policy.data?.accountRpmLimit ?? 0}
         usage={usage.data?.accounts.find((u) => u.accountId === detail?.id)}
         usageTimeZone={usage.data?.timeZone}
         index={detail ? list.indexOf(detail) : 0}
@@ -693,6 +711,61 @@ export const SWITCH_MODES: Policy['switchMode'][] = ['manual', 'failover', 'bala
 /** The sentence under the picker for a mode. */
 export function switchModeDetailKey(mode: Policy['switchMode']): MessageKey {
   return `providers.subscription.policy.${mode}Detail` as MessageKey;
+}
+
+/** Maximum configurable per-account RPM limit (matches server ProviderAccount.MaxRpmLimit). */
+export const MAX_ACCOUNT_RPM = 100_000;
+
+/** Compact inline editor for a provider's default per-account RPM limit (0 = unlimited). */
+export function AccountRpmControl({
+  value,
+  pending,
+  onSave,
+}: {
+  value: number;
+  pending?: boolean;
+  onSave: (rpm: number) => void;
+}) {
+  const { t } = useI18n();
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => {
+    setDraft(String(value));
+  }, [value]);
+
+  const parsed = /^\d+$/.test(draft.trim()) ? Number(draft.trim()) : Number.NaN;
+  const valid = Number.isInteger(parsed) && parsed >= 0 && parsed <= MAX_ACCOUNT_RPM;
+  const dirty = draft.trim() !== String(value);
+
+  const commit = () => {
+    if (dirty && valid && !pending) onSave(parsed);
+  };
+
+  return (
+    <div className="flex items-center gap-1.5">
+      <label className="text-[11.5px] text-[var(--text-secondary)]">
+        {t('providers.subscription.policy.rpmLimit')}
+      </label>
+      <Input
+        type="number"
+        min={0}
+        max={MAX_ACCOUNT_RPM}
+        step={1}
+        aria-label={t('providers.subscription.policy.rpmLimit')}
+        placeholder="0"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') commit();
+        }}
+        className="w-20"
+      />
+      {dirty && (
+        <Button size="sm" disabled={!valid || pending} onClick={commit}>
+          {t('common.save')}
+        </Button>
+      )}
+    </div>
+  );
 }
 
 /** The provider's account switching mode, inline in the pool bar (also on a plugin provider's accounts and a key list). */

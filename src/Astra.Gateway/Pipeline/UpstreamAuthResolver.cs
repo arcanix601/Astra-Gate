@@ -53,6 +53,33 @@ public static class SubscriptionSupport
     public static string SwitchModeOf(Provider provider) =>
         SubscriptionSetting(provider, "switch_mode") is { } m && SwitchModes.All.Contains(m) ? m : SwitchModes.Manual;
 
+    /// <summary>Settings key inside <c>settings.subscription</c> holding the provider's default per-account RPM limit.</summary>
+    public const string AccountRpmLimitKey = "rpm_limit";
+
+    /// <summary>
+    /// Default per-account RPM cap for <paramref name="provider"/> (<c>settings.subscription.rpm_limit</c>; 0 = unlimited).
+    /// OAuth subscription providers (GitHub Copilot, Claude, Codex, Grok, Kimi, ZCode, BigModel) default to
+    /// <see cref="ProviderAccount.DefaultSubscriptionRpm"/> (50) when unset; plugin providers and API key pools default to 0 (unlimited).
+    /// </summary>
+    public static int AccountRpmLimitOf(Provider provider)
+    {
+        if (provider.Settings["subscription"] is System.Text.Json.Nodes.JsonObject o
+            && o[AccountRpmLimitKey] is System.Text.Json.Nodes.JsonValue v
+            && v.TryGetValue<int>(out var rpm) && rpm >= 0)
+            return Math.Min(rpm, ProviderAccount.MaxRpmLimit);
+        return provider.AuthScheme == AuthSchemes.OAuthSubscription ? ProviderAccount.DefaultSubscriptionRpm : 0;
+    }
+
+    /// <summary>
+    /// Effective requests-per-minute limit for <paramref name="account"/> under <paramref name="provider"/>; null = unlimited.
+    /// An account's own <see cref="ProviderAccount.RpmLimit"/> overrides the provider default (including 0 = explicitly unlimited).
+    /// </summary>
+    public static int? EffectiveRpmLimit(Provider provider, ProviderAccount account)
+    {
+        var raw = account.RpmLimit ?? AccountRpmLimitOf(provider);
+        return raw > 0 ? raw : null;
+    }
+
     /// <summary>
     /// Whether callers other than Claude Code present a Claude Code identity on a Claude subscription
     /// (settings key <c>subscription.mimic_claude_code</c>; default off — see <see cref="ClaudeCodeMimicry"/>).

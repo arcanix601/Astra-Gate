@@ -139,11 +139,13 @@ describe('ProviderKeyList', () => {
     show(<ProviderKeyList provider={pooled} />);
     fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[1]!);
     const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByRole('spinbutton'), { target: { value: '5' } });
+    const [weightInput, rpmInput] = within(dialog).getAllByRole('spinbutton');
+    fireEvent.change(weightInput!, { target: { value: '5' } });
+    fireEvent.change(rpmInput!, { target: { value: '40' } });
     fireEvent.change(within(dialog).getByPlaceholderText('Enter a new key to replace'), { target: { value: 'sk-rotated' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(spies.patch).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'k2', key: 'sk-rotated', weight: 5, protocol: 'anthropic', name: 'claude' }),
+      expect.objectContaining({ id: 'k2', key: 'sk-rotated', weight: 5, rpmLimit: 40, protocol: 'anthropic', name: 'claude' }),
       expect.anything(),
     );
   });

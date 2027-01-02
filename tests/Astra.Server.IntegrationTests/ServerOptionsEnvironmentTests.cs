@@ -143,6 +143,15 @@ public class ServerOptionsEnvironmentTests
     }
 
     [Fact]
+    public void ASTRA_ALLOW_HOST_ADMIN_Is_Opt_In_Via_Environment()
+    {
+        Assert.False(Apply([]).AllowHostAdmin);
+        Assert.True(Apply(new() { ["ASTRA_ALLOW_HOST_ADMIN"] = "true" }).AllowHostAdmin);
+        Assert.True(Apply(new() { ["ASTRA_ALLOW_HOST_ADMIN"] = "1" }).AllowHostAdmin);
+        Assert.False(Apply(new() { ["ASTRA_ALLOW_HOST_ADMIN"] = "false" }).AllowHostAdmin);
+    }
+
+    [Fact]
     public void Flags_Win_Over_The_Environment()
     {
         var o = Apply(new() { ["ASTRA_PORT"] = "8080" });

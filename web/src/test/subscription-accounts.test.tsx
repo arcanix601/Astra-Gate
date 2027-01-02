@@ -29,8 +29,8 @@ const spies = vi.hoisted(() => ({
   updatePolicy: vi.fn(),
   importAccounts: vi.fn(),
   exportAccounts: vi.fn(),
-  policy: { clientPolicy: 'claude-code-only', switchMode: 'manual', claudeSubscription: true, mimicClaudeCode: false } as {
-    clientPolicy: 'claude-code-only' | 'any'; switchMode: 'manual' | 'failover' | 'balanced' | 'smart' | 'pace' | 'usage'; claudeSubscription: boolean; mimicClaudeCode: boolean;
+  policy: { clientPolicy: 'claude-code-only', switchMode: 'manual', claudeSubscription: true, mimicClaudeCode: false, accountRpmLimit: 50 } as {
+    clientPolicy: 'claude-code-only' | 'any'; switchMode: 'manual' | 'failover' | 'balanced' | 'smart' | 'pace' | 'usage'; claudeSubscription: boolean; mimicClaudeCode: boolean; accountRpmLimit?: number;
   },
   // Flipped per test: whether this machine already has a `codex login`.
   localCodex: { available: false } as { available: boolean; accountEmail?: string; plan?: string; detail?: string },
@@ -458,7 +458,7 @@ describe('SubscriptionAccounts', () => {
     expect(await screen.findByText(/Copied the credentials of 1 accounts/)).toBeInTheDocument();
   });
 
-  it('opens the details of an account and saves its own proxy', async () => {
+  it('opens the details of an account and saves its own proxy and RPM limit', async () => {
     show(<SubscriptionAccounts provider={subscriptionProvider} />);
     fireEvent.click(screen.getByText('me@example.com'));
 
@@ -466,8 +466,23 @@ describe('SubscriptionAccounts', () => {
     expect(screen.getByText(/empty follows the provider \(system proxy\)/)).toBeInTheDocument();
     fireEvent.change(proxy, { target: { value: 'http://10.0.0.2:3128' } });
     const saves = screen.getAllByRole('button', { name: 'Save' });
-    fireEvent.click(saves[saves.length - 1]!);
+    fireEvent.click(saves[1]!);
     expect(spies.update).toHaveBeenCalledWith({ id: 'acc-1', httpProxy: 'http://10.0.0.2:3128' }, expect.anything());
+
+    const rpm = screen.getByLabelText('RPM limit');
+    fireEvent.change(rpm, { target: { value: '20' } });
+    fireEvent.click(saves[2]!);
+    expect(spies.update).toHaveBeenCalledWith({ id: 'acc-1', rpmLimit: 20 }, expect.anything());
+  });
+
+  it('edits the provider default per-account RPM limit in the pool bar', () => {
+    spies.policy = { clientPolicy: 'any', switchMode: 'failover', claudeSubscription: false, mimicClaudeCode: false, accountRpmLimit: 50 };
+    show(<SubscriptionAccounts provider={subscriptionProvider} />);
+    const input = screen.getByLabelText('Per-account RPM') as HTMLInputElement;
+    expect(input.value).toBe('50');
+    fireEvent.change(input, { target: { value: '80' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(spies.updatePolicy).toHaveBeenCalledWith({ accountRpmLimit: 80 }, expect.anything());
   });
 
   it('shows the Claude Code only policy and warns once it is lifted', () => {

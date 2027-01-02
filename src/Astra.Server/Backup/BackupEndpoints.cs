@@ -5,9 +5,9 @@ using Astra.Api.Contracts;
 using Astra.Core.Clients;
 using Astra.Data;
 using Astra.Data.Backup;
-using Astra.Gateway.Http;
 using Astra.Server.Api;
 using Astra.Server.Hosting;
+using Astra.Server.Security;
 
 namespace Astra.Server.Backup;
 
@@ -172,7 +172,7 @@ public static class BackupEndpoints
 
     private static void RequireLocal(HttpContext http, string message)
     {
-        if (!RequestOrigin.IsLocal(http)) throw new AdminApiException(403, message);
+        if (!HostAdminOrigin.IsAllowed(http)) throw new AdminApiException(403, message);
     }
 
     private static SyncConflictDto Map(SyncConflict c) => new(c.Section, c.Id, c.Label, c.Winner, c.At, c.Device);

@@ -62,7 +62,8 @@ public static class SystemEndpoints
                 Required: required,
                 SignedIn: !required || sessions.IsSignedIn(ctx),
                 Remote: remote,
-                AdminBlocked: remote && options.IsLoopback && !settings.Current.Tunnel.AllowAdmin));
+                AdminBlocked: remote && options.IsLoopback && !settings.Current.Tunnel.AllowAdmin,
+                HostAdmin: HostAdminOrigin.IsAllowed(ctx)));
         });
 
         app.MapPost("/api/auth/login", (LoginRequest body, HttpContext ctx, ServerOptions options, AdminSessions sessions) =>

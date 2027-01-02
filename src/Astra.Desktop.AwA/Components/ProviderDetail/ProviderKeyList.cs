@@ -1,5 +1,6 @@
 using Astra.Api.Contracts;
 using Astra.Core;
+using Astra.Desktop.Components.Accounts;
 using Astra.Desktop.Components.Providers;
 using Astra.Desktop.Core.Accounts;
 using Astra.Desktop.Core.I18n;
@@ -52,7 +53,19 @@ internal sealed partial class ProviderKeyListView : View
             }),
         [
             Ui.Pad(Ui.Split(
-                DetailUi.Choice(SubscriptionAccountsModel.SwitchModeOptions(), mode, m => Run(() => _accounts.UpdatePolicyAsync(Provider.Id, new SubscriptionPolicyPatch(null, m, null))), Loc.T("providers.subscription.policy.switchMode"), 170),
+                Ui.Row(12,
+                    DetailUi.Choice(SubscriptionAccountsModel.SwitchModeOptions(), mode, m => Run(() => _accounts.UpdatePolicyAsync(Provider.Id, new SubscriptionPolicyPatch(null, m, null))), Loc.T("providers.subscription.policy.switchMode"), 170),
+                    new AccountRpmPicker
+                    {
+                        Key = "rpm",
+                        Value = policy.Data?.AccountRpmLimit ?? 0,
+                        Save = async cap =>
+                        {
+                            var ok = await PdRun.TryAsync(Context, () => _accounts.UpdatePolicyAsync(Provider.Id, new SubscriptionPolicyPatch(null, null, null, cap)));
+                            if (ok) Context.Feedback.Success(Loc.T("providers.subscription.policy.rpmSaved"));
+                            return ok;
+                        },
+                    }),
                 DetailUi.Button(Loc.T("providers.keys.add"), () => Edit(null), ButtonVariant.Primary, LucideIconKind.Plus))),
             keys.IsError ? Ui.Pad(Ui.Alert(AlertTone.Danger, Loc.T("providers.keys.error"), keys.Error?.Message)) : null,
             .. list.Select((k, i) => Row(list, k, i, mode == "manual", usage.Data?.Accounts.FirstOrDefault(u => u.AccountId == k.Id))),
@@ -78,6 +91,7 @@ internal sealed partial class ProviderKeyListView : View
                 k.IsCurrent && manual ? Ui.Badge(Loc.T("providers.keys.current"), Tone.Accent) : null,
                 k.Protocol is { } p && ApiProtocols.TryParse(p, out var protocol) ? Ui.Badge(ProviderKeyLogic.ProtocolName(protocol)) : null,
                 k.Weight > 1 ? Ui.Badge("×" + k.Weight) : null,
+                k.RpmLimit is { } rpm ? Ui.Badge(rpm > 0 ? Loc.T("providers.keys.rpmBadge", ("n", rpm)) : Loc.T("providers.keys.rpmUnlimitedBadge")) : null,
                 string.IsNullOrEmpty(k.HttpProxy) ? null : Ui.Badge(Loc.T("providers.keys.proxyBadge"))),
             Detail = string.Join(" · ", new[] { k.KeyMasked ?? "••••", state, k.Notes }.Where(s => !string.IsNullOrEmpty(s))),
             Trailing =
@@ -111,16 +125,17 @@ internal sealed partial class ProviderKeyListView : View
 
     private void Edit(ProviderAccountDto? key)
     {
-        var (keys, provider) = (_keys, Provider);
-        _ = Overlays.ShowAsync(() => new ProviderKeySheet { Context = Context, Keys = keys, Provider = provider, Existing = key });
+        var (keys, provider, defaultRpm) = (_keys, Provider, _accounts.Policy(Provider.Id).Data?.AccountRpmLimit ?? 0);
+        _ = Overlays.ShowAsync(() => new ProviderKeySheet { Context = Context, Keys = keys, Provider = provider, Existing = key, DefaultRpm = defaultRpm });
     }
 }
 
-/// <summary>Add or change one key (web <c>KeySheet</c>): name, secret, protocol limit, weight, own proxy and a note.</summary>
+/// <summary>Add or change one key (web <c>KeySheet</c>): name, secret, protocol limit, weight, RPM, own proxy and a note.</summary>
 internal sealed partial class ProviderKeySheet : View
 {
     private string _name = "", _secret = "", _protocol = "", _proxy = "", _notes = "";
     private decimal? _weight = 1;
+    private decimal? _rpmLimit;
 
     public PageContext Context { get; set; } = null!;
 
@@ -131,10 +146,13 @@ internal sealed partial class ProviderKeySheet : View
     /// <summary>The key to change; null adds one.</summary>
     public ProviderAccountDto? Existing { get; set; }
 
+    /// <summary>The provider's default per-account RPM limit (0 = unlimited).</summary>
+    public int DefaultRpm { get; set; }
+
     protected override void Attached()
     {
         if (Existing is not { } k) return;
-        (_name, _protocol, _weight, _proxy, _notes) = (k.DisplayName, k.Protocol ?? "", k.Weight, k.HttpProxy ?? "", k.Notes ?? "");
+        (_name, _protocol, _weight, _rpmLimit, _proxy, _notes) = (k.DisplayName, k.Protocol ?? "", k.Weight, k.RpmLimit, k.HttpProxy ?? "", k.Notes ?? "");
         Refresh();
     }
 
@@ -154,9 +172,10 @@ internal sealed partial class ProviderKeySheet : View
                 DetailUi.Choice([("", Loc.T("providers.keys.protocolAll")), .. Provider.Endpoints.Select(e => (e.Protocol.ToId(), ProviderKeyLogic.ProtocolName(e.Protocol)))], _protocol, v => { _protocol = v; Refresh(); }, Loc.T("providers.keys.protocol")),
                 Loc.T("providers.keys.protocolHint")),
             ProviderUi.Labeled(Loc.T("providers.keys.weight"), DetailUi.Number(_weight, v => { _weight = v; Refresh(); }, Loc.T("providers.keys.weight"), integer: true, min: 1), Loc.T("providers.keys.weightHint")),
+            ProviderUi.Labeled(Loc.T("providers.keys.rpm"), DetailUi.Number(_rpmLimit, v => { _rpmLimit = v; Refresh(); }, Loc.T("providers.keys.rpm"), integer: true, min: 0), Loc.T("providers.keys.rpmHint", ("fallback", AccountRules.RpmFallbackText(DefaultRpm)))),
             ProviderUi.Labeled(Loc.T("providers.keys.proxy"), DetailUi.Box(_proxy, v => _proxy = v, Loc.T("providers.keys.proxy"), placeholder: "http://127.0.0.1:7890", mono: true), Loc.T("providers.keys.proxyHint")),
             ProviderUi.Labeled(Loc.T("providers.keys.notes"), Ui.Area(_notes, v => _notes = v, name: Loc.T("providers.keys.notes"), height: 64))),
-        Footer = [Ui.CancelButton(), DetailUi.Run(Loc.T("common.save"), SaveAsync, enabled: ProviderKeyLogic.WeightOk(_weight) && (Existing is not null || _secret.Trim().Length > 0))],
+        Footer = [Ui.CancelButton(), DetailUi.Run(Loc.T("common.save"), SaveAsync, enabled: ProviderKeyLogic.WeightOk(_weight) && ProviderKeyLogic.RpmOk(_rpmLimit) && (Existing is not null || _secret.Trim().Length > 0))],
     };
 
     private static string? Given(string text) => text.Trim() is { Length: > 0 } t ? t : null;
@@ -164,8 +183,10 @@ internal sealed partial class ProviderKeySheet : View
     private async Task SaveAsync()
     {
         var saved = await PdRun.TryAsync(Context, () => Existing is { } key
-            ? Keys.PatchAsync(key.Id, new ProviderKeyPatch(Given(_name) ?? key.DisplayName, Given(_secret), null, _protocol, (int)(_weight ?? 1), _proxy.Trim(), _notes.Trim()))
-            : Keys.AddAsync(new ProviderKeyAdd(_secret.Trim(), Given(_name), _protocol.Length > 0 ? _protocol : null, _weight is > 1 ? (int)_weight : null, Given(_proxy), Given(_notes))));
+            ? Keys.PatchAsync(key.Id, new ProviderKeyPatch(Given(_name) ?? key.DisplayName, Given(_secret), null, _protocol, (int)(_weight ?? 1), _proxy.Trim(), _notes.Trim(),
+                RpmLimit: _rpmLimit is { } patchRpm ? (int)patchRpm : null, ClearRpmLimit: _rpmLimit is null ? true : null))
+            : Keys.AddAsync(new ProviderKeyAdd(_secret.Trim(), Given(_name), _protocol.Length > 0 ? _protocol : null, _weight is > 1 ? (int)_weight : null, Given(_proxy), Given(_notes),
+                RpmLimit: _rpmLimit is { } addRpm ? (int)addRpm : null)));
         if (saved) CloseSheet();
     }
 }

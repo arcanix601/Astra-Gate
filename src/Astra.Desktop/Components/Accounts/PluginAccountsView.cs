@@ -39,6 +39,7 @@ public sealed class PluginAccountsView : LiveView
     private TextBlock _hint = null!;
     private ContentControl _checkin = null!;
     private ControlledSelect _mode = null!;
+    private AccountRpmPicker _rpm = null!;
 
     /// <summary>Creates the view for <paramref name="provider"/> over the app context.</summary>
     public PluginAccountsView(PageContext ctx, ProviderDto provider) : base(ctx)
@@ -66,6 +67,7 @@ public sealed class PluginAccountsView : LiveView
         _hint = AccountsUi.Note("");
         _hint.LineHeight = 17.875;
         _checkin = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        _rpm = new AccountRpmPicker(rpm => _model.SetAccountRpmLimitAsync(rpm));
         _mode = new ControlledSelect(SubscriptionAccountsModel.SwitchModeOptions(), null, 170);
         Avalonia.Automation.AutomationProperties.SetName(_mode, Loc.T("providers.subscription.policy.switchMode"));
         _mode.Chose += mode => _ = _model.SetSwitchModeAsync(mode);
@@ -102,15 +104,23 @@ public sealed class PluginAccountsView : LiveView
         var accounts = _model.Accounts;
         var list = accounts.Data ?? [];
 
-        if (accounts.Data is { Count: > 1 } && _model.Policy.Data is { } policy)
+        if (accounts.Data is { Count: > 0 } && _model.Policy.Data is { } policy)
         {
+            _rpm.SetValue(policy.AccountRpmLimit);
+            (_rpm.Parent as Panel)?.Children.Remove(_rpm);
             _mode.SetValue(policy.SwitchMode);
             (_mode.Parent as Panel)?.Children.Remove(_mode);
             var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 12, Margin = new Thickness(4, 0) };
-            var detail = AccountsUi.Text(SubscriptionAccountsModel.SwitchModeDetail(policy.SwitchMode), 12, ArcDesignTokenKind.TextSecondary, wrap: true);
+            var detailText = accounts.Data.Count > 1
+                ? SubscriptionAccountsModel.SwitchModeDetail(policy.SwitchMode)
+                : AccountRules.RpmLimitDetail(policy.AccountRpmLimit);
+            var detail = AccountsUi.Text(detailText, 12, ArcDesignTokenKind.TextSecondary, wrap: true);
             row.Children.Add(detail);
-            Grid.SetColumn(_mode, 1);
-            row.Children.Add(_mode);
+            var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+            controls.Children.Add(_rpm);
+            if (accounts.Data.Count > 1) controls.Children.Add(_mode);
+            Grid.SetColumn(controls, 1);
+            row.Children.Add(controls);
             _policy.Content = row;
         }
         else _policy.Content = null;

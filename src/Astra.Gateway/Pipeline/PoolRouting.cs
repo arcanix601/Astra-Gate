@@ -28,7 +28,9 @@ public sealed class PoolPlan(IReadOnlyList<RouteTarget> order, int maxAttempts, 
 /// (<see cref="ProviderHealth"/>), an account-based provider without a usable account — ordered by the pool's strategy
 /// (<see cref="ProviderPoolScheduler"/>).
 /// </summary>
-public sealed class PoolRouting(ClientRouting routing, UpstreamAuthResolver auth, ProviderHealth health, ProviderPoolScheduler scheduler)
+public sealed class PoolRouting(
+    ClientRouting routing, UpstreamAuthResolver auth, ProviderHealth health, ProviderPoolScheduler scheduler,
+    AccountScheduler? accountScheduler = null)
 {
     /// <summary>
     /// <paramref name="commit"/> = this request is really sent: the rotation advances, the sticky binding is taken and
@@ -86,9 +88,16 @@ public sealed class PoolRouting(ClientRouting routing, UpstreamAuthResolver auth
             if (target.Provider.UsesAccounts)
             {
                 var accounts = await auth.ListAccountsAsync(target.Provider.Id, ct);
-                var usable = target.AccountId is { } pinned
-                    ? accounts.Any(a => a.Id == pinned && SubscriptionSupport.IsUsable(a, now))
-                    : accounts.Any(a => SubscriptionSupport.IsUsable(a, now));
+                bool Available(ProviderAccount a) =>
+                    SubscriptionSupport.IsUsable(a, now)
+                    && (accountScheduler is null || accountScheduler.HasRpmRoom(target.Provider, a));
+                bool usable;
+                if (target.AccountId is { } pinned)
+                    usable = accounts.Any(a => a.Id == pinned && Available(a));
+                else if (SubscriptionSupport.SwitchModeOf(target.Provider) == SwitchModes.Manual)
+                    usable = SubscriptionSupport.SelectAccount(accounts, null, now) is { } current && Available(current);
+                else
+                    usable = accounts.Any(Available);
                 if (usable) available.Add(target);
             }
             else if (!commit)

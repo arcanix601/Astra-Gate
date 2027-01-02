@@ -133,21 +133,41 @@ public static partial class SubscriptionEndpoints
         {
             var account = await db.Accounts.GetAsync(id);
             if (account is null) return Results.NotFound(new ErrorOnlyDto("账号不存在"));
+            if (body.DisplayName is { } nameCheck && string.IsNullOrWhiteSpace(nameCheck))
+                return Results.BadRequest(new ErrorOnlyDto("账号名称不能为空"));
+            if (body.RpmLimit is { } rpmCheck && rpmCheck is < 0 or > ProviderAccount.MaxRpmLimit)
+                return Results.BadRequest(new ErrorOnlyDto($"RPM 上限需在 0 到 {ProviderAccount.MaxRpmLimit} 之间（0 表示不限）"));
+
+            var dirtyRow = false;
             if (body.DisplayName is { } name)
             {
-                if (string.IsNullOrWhiteSpace(name)) return Results.BadRequest(new ErrorOnlyDto("账号名称不能为空"));
+                account.DisplayName = name.Trim();
                 if (account.IsClaudeBridge)
                 {
                     // Claude bridge 的默认名会随登录邮箱自动更新；一旦用户亲手命名，就固定为这个别名。
-                    account.DisplayName = name.Trim();
                     if (account.Extra["claude_bridge"] is JsonObject meta) meta["identity_auto"] = false;
-                    await db.Accounts.UpdateAsync(account);
+                    dirtyRow = true;
+                }
+                else if (body.ClearRpmLimit != true && body.RpmLimit is null)
+                {
+                    await db.Accounts.SetDisplayNameAsync(id, account.DisplayName);
                 }
                 else
                 {
-                    await db.Accounts.SetDisplayNameAsync(id, name.Trim());
+                    dirtyRow = true;
                 }
             }
+            if (body.ClearRpmLimit == true)
+            {
+                account.Extra.Remove(ProviderAccount.RpmLimitExtraKey);
+                dirtyRow = true;
+            }
+            else if (body.RpmLimit is { } rpm)
+            {
+                account.Extra[ProviderAccount.RpmLimitExtraKey] = rpm;
+                dirtyRow = true;
+            }
+            if (dirtyRow) await db.Accounts.UpdateAsync(account);
             if (body.HttpProxy is { } proxy)
             {
                 try
@@ -196,11 +216,14 @@ public static partial class SubscriptionEndpoints
                 return Results.BadRequest(new ErrorOnlyDto($"未知的客户端策略：{policy}"));
             if (body.SwitchMode is { } mode && !SwitchModes.All.Contains(mode))
                 return Results.BadRequest(new ErrorOnlyDto($"未知的切换模式：{mode}"));
+            if (body.AccountRpmLimit is { } rpm && rpm is < 0 or > ProviderAccount.MaxRpmLimit)
+                return Results.BadRequest(new ErrorOnlyDto($"每账号 RPM 上限需在 0 到 {ProviderAccount.MaxRpmLimit} 之间（0 表示不限）"));
 
             var section = provider.Settings["subscription"] as JsonObject ?? new JsonObject();
             if (body.ClientPolicy is not null) section["client_policy"] = body.ClientPolicy;
             if (body.SwitchMode is not null) section["switch_mode"] = body.SwitchMode;
             if (body.MimicClaudeCode is { } mimic) section["mimic_claude_code"] = mimic;
+            if (body.AccountRpmLimit is { } rpmLimit) section[SubscriptionSupport.AccountRpmLimitKey] = rpmLimit;
             provider.Settings["subscription"] = section;
             await db.Providers.UpdateAsync(provider);
             return Results.Ok(PolicyOf(provider));
@@ -860,11 +883,14 @@ public static partial class SubscriptionEndpoints
         // 这里先换一次，刷新槽里仍存 OAuth token（刷新时重跑这一跳）。
         if (login.Config.Style is "zcode" or "zcli")
         {
-            var business = await client!.ZcodeApiCredentialAsync(login.Config, token.AccessToken);
-            var expiresIn = SubscriptionTokenService.ExpiresInSeconds(business, DateTimeOffset.UtcNow)
-                            ?? SubscriptionTokenService.CredentialLifetimeSeconds(login.Config);
-            // 刷新槽存 OAuth token（刷新 = 重跑这一跳）；访问令牌是业务 JWT / API Key。
-            token = new OAuthClient.TokenResult(business, token.AccessToken, expiresIn, null, null);
+            var cred = await client!.ZcodeApiCredentialWithExpiryAsync(login.Config, token.AccessToken);
+            var nowZ = DateTimeOffset.UtcNow;
+            var expiresIn = cred.ExpiresAt is { } exp
+                ? (int)Math.Max(60, (exp - nowZ).TotalSeconds)
+                : SubscriptionTokenService.ExpiresInSeconds(cred.Token, nowZ)
+                  ?? SubscriptionTokenService.CredentialLifetimeSeconds(login.Config);
+            // 刷新槽存 OAuth token（刷新 = 重跑这一跳）；访问令牌是业务 JWT / API Key / 项目短期访问令牌。
+            token = new OAuthClient.TokenResult(cred.Token, token.AccessToken, expiresIn, null, null);
         }
 
         // GitHub Copilot：GitHub token（长期有效）进刷新槽，访问令牌是它换来的 Copilot 短时令牌。
@@ -998,10 +1024,13 @@ public static partial class SubscriptionEndpoints
             var key => key.Replace("-subscription", ""),
         };
         var oauthToken = await client.ExchangeZcodeCodeAsync(config, provider, code, redirectUri, state);
-        var apiToken = await client.ZcodeApiCredentialAsync(config, oauthToken);
-        var expiresIn = SubscriptionTokenService.ExpiresInSeconds(apiToken, DateTimeOffset.UtcNow)
-                        ?? SubscriptionTokenService.CredentialLifetimeSeconds(config);
-        return new OAuthClient.TokenResult(apiToken, oauthToken, expiresIn, null, null);
+        var cred = await client.ZcodeApiCredentialWithExpiryAsync(config, oauthToken);
+        var now = DateTimeOffset.UtcNow;
+        var expiresIn = cred.ExpiresAt is { } exp
+            ? (int)Math.Max(60, (exp - now).TotalSeconds)
+            : SubscriptionTokenService.ExpiresInSeconds(cred.Token, now)
+              ?? SubscriptionTokenService.CredentialLifetimeSeconds(config);
+        return new OAuthClient.TokenResult(cred.Token, oauthToken, expiresIn, null, null);
     }
 
     /// <summary>
@@ -1179,7 +1208,8 @@ public static partial class SubscriptionEndpoints
         a.KeyProtocol?.ToId(),
         a.KeyNotes,
         a.IsClaudeBridge ? a.ClaudeBridgeConfigDir : null,
-        a.Extra["warmup"]?.DeepClone());
+        a.Extra["warmup"]?.DeepClone(),
+        a.RpmLimit);
 
     /// <summary>The provider's accounts in failover order; <c>isCurrent</c> marks the one requests go to right now.</summary>
     private static async Task<List<ProviderAccountDto>> ListDtosAsync(AstraDatabase db, string providerId)
@@ -1193,7 +1223,8 @@ public static partial class SubscriptionEndpoints
         SubscriptionSupport.ClientPolicyOf(provider),
         SubscriptionSupport.SwitchModeOf(provider),
         SubscriptionSupport.IsClaudeSubscription(provider),
-        SubscriptionSupport.MimicClaudeCodeOf(provider));
+        SubscriptionSupport.MimicClaudeCodeOf(provider),
+        SubscriptionSupport.AccountRpmLimitOf(provider));
 
     private static IResult Html(LoopbackCaptureResult result)
     {

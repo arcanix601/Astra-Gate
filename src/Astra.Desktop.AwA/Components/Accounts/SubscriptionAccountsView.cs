@@ -87,9 +87,11 @@ public sealed partial class SubscriptionAccountsView : View
             [
                 Ui.Card(Ui.Pad(Ui.Split(Pool(), policy is null
                     ? null
-                    : Ui.Choice(SubscriptionAccountsModel.SwitchModeOptions(), policy.SwitchMode, mode => _ = model.SetSwitchModeAsync(mode), 170, Loc.T("providers.subscription.policy.switchMode")), 16),
+                    : Ui.Row(8,
+                        new AccountRpmPicker { Key = "rpm", Value = policy.AccountRpmLimit, Save = model.SetAccountRpmLimitAsync },
+                        Ui.Choice(SubscriptionAccountsModel.SwitchModeOptions(), policy.SwitchMode, mode => _ = model.SetSwitchModeAsync(mode), 170, Loc.T("providers.subscription.policy.switchMode"))), 16),
                     12, 8), cls: "mb-3"),
-                policy is null ? null : AccountsUi.Note(SubscriptionAccountsModel.SwitchModeDetail(policy.SwitchMode), cls: "mx-1 mb-3 -mt-1"),
+                policy is null ? null : AccountsUi.Note(SubscriptionAccountsModel.SwitchModeDetail(policy.SwitchMode) + " " + AccountRules.RpmLimitDetail(policy.AccountRpmLimit), cls: "mx-1 mb-3 -mt-1"),
                 Toolbar(info, any),
                 model.LocalNote is { } note ? AccountsUi.Note(note, cls: "mx-1 mb-2") : null,
                 Cards(accounts.IsLoading || (!accounts.HasData && !accounts.IsError), any),

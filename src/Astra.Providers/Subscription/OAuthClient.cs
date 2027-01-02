@@ -391,29 +391,39 @@ public sealed class OAuthClient(IHttpClientFactory factory)
                ?? throw new OAuthProtocolException("invalid_token_response", "业务登录响应里没有 access_token");
     }
 
-    /// <summary>
-    /// ZCode 第四跳的统一入口：OAuth token → 真正发请求用的凭据。配了 <see cref="SubscriptionOAuthConfig.BizHost"/>
-    /// （智谱 BigModel）就供应一把真 API Key，否则换业务 JWT（Z.AI）。刷新时也走这里。
-    /// </summary>
-    public Task<string> ZcodeApiCredentialAsync(SubscriptionOAuthConfig config, string oauthAccessToken, CancellationToken ct = default) =>
-        config.BizHost.Length > 0
-            ? ProvisionBizApiKeyAsync(config, oauthAccessToken, ct)
-            : ZcodeBusinessLoginAsync(config, oauthAccessToken, ct);
+    /// <summary>Result of ZCode/BigModel's fourth-hop credential exchange: the API credential plus its expiry when known.</summary>
+    public sealed record ZcodeCredential(string Token, DateTimeOffset? ExpiresAt);
 
     /// <summary>
-    /// 把 BigModel 的 OAuth token 供应成一把真 API Key（<c>id.secret</c>）。逆向自 ZCode.app 打包的 CLI
-    /// （<c>resolveCodingPlanApiKey</c>，经 NextCoWork `issuers/zcode.ts` provisionBizApiKey）：
+    /// ZCode 第四跳的统一入口：OAuth token → 真正发请求用的凭据。配了 <see cref="SubscriptionOAuthConfig.BizHost"/>
+    /// （智谱 BigModel）就供应一把真 API Key（或 ZCode 4.0 项目短期访问令牌），否则换业务 JWT（Z.AI）。刷新时也走这里。
+    /// </summary>
+    public async Task<string> ZcodeApiCredentialAsync(SubscriptionOAuthConfig config, string oauthAccessToken, CancellationToken ct = default) =>
+        (await ZcodeApiCredentialWithExpiryAsync(config, oauthAccessToken, ct)).Token;
+
+    /// <summary>Like <see cref="ZcodeApiCredentialAsync"/>, also returning the upstream expiry when a short-lived project token is issued.</summary>
+    public async Task<ZcodeCredential> ZcodeApiCredentialWithExpiryAsync(
+        SubscriptionOAuthConfig config, string oauthAccessToken, CancellationToken ct = default) =>
+        config.BizHost.Length > 0
+            ? await ProvisionBizApiKeyWithExpiryAsync(config, oauthAccessToken, ct)
+            : new ZcodeCredential(await ZcodeBusinessLoginAsync(config, oauthAccessToken, ct), null);
+
+    /// <summary>
+    /// 把 BigModel 的 OAuth token 供应成可用的 API 凭据（<c>id.secret</c> 或 ZCode 4.0 短期项目访问令牌）。
     /// <list type="number">
     /// <item><c>GET {BizHost}/api/biz/customer/getCustomerInfo</c>：挑名字含「默认机构」的第一个机构（否则第 0 个），
     /// 其下同样规则挑「默认项目」；</item>
     /// <item><c>GET …/api/biz/v1/organization/{org}/projects/{proj}/api_keys</c>：找 name==<see cref="SubscriptionOAuthConfig.ApiKeyName"/> 的那条，
-    /// 没有就 POST <c>{name}</c> 创建；</item>
-    /// <item><c>GET …/api_keys/copy/{apiKey}</c> → <c>secretKey</c>；最终凭据 = <c>apiKey.secretKey</c>。</item>
+    /// 没有就 POST <c>{name, usageScene: 1}</c> 创建；</item>
+    /// <item><c>GET …/api_keys/copy/{apiKey}</c> → <c>secretKey</c>；若上游停用或拒绝 copy（403/404，如「接口不存在」/「请求地址不允许访问」，
+    /// issue #68），则按 ZCode 4.0 回退到 <c>POST …/api_keys/{apiKey}/access_tokens</c>（Bearer + <c>clientType: "zcode"</c>）换短期访问令牌。</item>
     /// </list>
-    /// 鉴权头是裸 <c>Authorization: &lt;OAuth token&gt;</c>（不带 Bearer）。copy 失败不致命：只有 id 没有 secret 的 key
-    /// 形态不完整，但先把能用的返回，让请求端去暴露真实问题。
     /// </summary>
-    public async Task<string> ProvisionBizApiKeyAsync(SubscriptionOAuthConfig config, string oauthAccessToken, CancellationToken ct = default)
+    public async Task<string> ProvisionBizApiKeyAsync(SubscriptionOAuthConfig config, string oauthAccessToken, CancellationToken ct = default) =>
+        (await ProvisionBizApiKeyWithExpiryAsync(config, oauthAccessToken, ct)).Token;
+
+    /// <summary>Like <see cref="ProvisionBizApiKeyAsync"/>, returning the token's expiry when issued via <c>/access_tokens</c>.</summary>
+    public async Task<ZcodeCredential> ProvisionBizApiKeyWithExpiryAsync(SubscriptionOAuthConfig config, string oauthAccessToken, CancellationToken ct = default)
     {
         var host = config.BizHost.TrimEnd('/');
         var keyName = config.ApiKeyName.Length > 0 ? config.ApiKeyName : "zcode-api-key";
@@ -426,11 +436,11 @@ public sealed class OAuthClient(IHttpClientFactory factory)
         if (orgId is null || projectId is null)
             throw new OAuthProtocolException("biz_no_project", "账号下没有可用的机构/项目");
 
-        var keysUrl = $"{host}/api/biz/v1/organization/{orgId}/projects/{projectId}/api_keys";
+        var keysUrl = $"{host}/api/biz/v1/organization/{Uri.EscapeDataString(orgId)}/projects/{Uri.EscapeDataString(projectId)}/api_keys";
         var existing = await BizRequestAsync(config, HttpMethod.Get, keysUrl, oauthAccessToken, null, ct);
         var entry = (existing as JsonArray)?.OfType<JsonObject>().FirstOrDefault(r => ScalarText(r["name"]) == keyName)
                     ?? await BizRequestAsync(config, HttpMethod.Post, keysUrl, oauthAccessToken,
-                        new JsonObject { ["name"] = keyName }.ToJsonString(), ct) as JsonObject;
+                        new JsonObject { ["name"] = keyName, ["usageScene"] = 1 }.ToJsonString(), ct) as JsonObject;
         var apiKey = ScalarText(entry?["apiKey"])
                      ?? throw new OAuthProtocolException("invalid_token_response", "供应 API Key 失败：响应里没有 apiKey");
 
@@ -438,13 +448,65 @@ public sealed class OAuthClient(IHttpClientFactory factory)
         {
             var copied = await BizRequestAsync(config, HttpMethod.Get,
                 $"{keysUrl}/copy/{Uri.EscapeDataString(apiKey)}", oauthAccessToken, null, ct) as JsonObject;
-            if (ScalarText(copied?["secretKey"]) is { } secret) return $"{apiKey}.{secret}";
+            if (ScalarText(copied?["secretKey"]) is { } secret) return new ZcodeCredential($"{apiKey}.{secret}", null);
+        }
+        catch (OAuthProtocolException e) when (IsCopyUnserved(e))
+        {
+            return await MintBizProjectAccessTokenAsync(config, keysUrl, apiKey, oauthAccessToken, ct);
         }
         catch (OAuthProtocolException)
         {
-            // 见方法注释：copy 失败不致命。
+            // 非 403/404 的临时异常保持既有兜底：先返回已拿到的 key id。
         }
-        return apiKey;
+        return new ZcodeCredential(apiKey, null);
+    }
+
+    private static bool IsCopyUnserved(OAuthProtocolException e) =>
+        e.Error is "http_403" or "http_404" or "biz_403" or "biz_404";
+
+    /// <summary>
+    /// ZCode 4.0 project access token fallback when <c>/api_keys/copy/{id}</c> is unavailable (403/404, issue #68):
+    /// <c>POST …/api_keys/{id}/access_tokens</c> with <c>Authorization: Bearer &lt;token&gt;</c> and
+    /// <c>{"clientType":"zcode","clientVersion":"3.17.2"}</c>.
+    /// </summary>
+    private async Task<ZcodeCredential> MintBizProjectAccessTokenAsync(
+        SubscriptionOAuthConfig config, string keysUrl, string apiKey, string oauthAccessToken, CancellationToken ct)
+    {
+        var asked = DateTimeOffset.UtcNow;
+        var bare = oauthAccessToken.Trim();
+        if (bare.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) bare = bare[7..].Trim();
+        var body = new JsonObject
+        {
+            ["clientType"] = "zcode",
+            ["clientVersion"] = "3.17.2",
+        }.ToJsonString();
+        var data = await BizRequestAsync(config, HttpMethod.Post,
+            $"{keysUrl}/{Uri.EscapeDataString(apiKey)}/access_tokens", $"Bearer {bare}", body, ct) as JsonObject;
+        if (data?["enable"] is JsonValue en && en.TryGetValue<bool>(out var enabled) && !enabled)
+            throw new OAuthProtocolException("biz_project_token_disabled", "该套餐的项目访问令牌已停用");
+        var token = ScalarText(data?["accessToken"])
+                    ?? throw new OAuthProtocolException("invalid_token_response", "换取项目访问令牌失败：响应里没有 accessToken");
+
+        DateTimeOffset? expiresAt = null;
+        if (TryReadLong(data?["expiresAt"], out var unixSec) && unixSec > 0)
+            expiresAt = unixSec > 1_000_000_000_000L
+                ? DateTimeOffset.FromUnixTimeMilliseconds(unixSec)
+                : DateTimeOffset.FromUnixTimeSeconds(unixSec);
+        if (TryReadLong(data?["expiresIn"], out var expiresInSec) && expiresInSec > 0)
+        {
+            var byDuration = asked.AddSeconds(expiresInSec);
+            expiresAt = expiresAt is { } existing && existing < byDuration ? existing : byDuration;
+        }
+        return new ZcodeCredential(token, expiresAt);
+    }
+
+    private static bool TryReadLong(JsonNode? node, out long value)
+    {
+        value = 0;
+        if (node is not JsonValue v) return false;
+        if (v.TryGetValue<long>(out value)) return true;
+        if (v.TryGetValue<double>(out var d) && double.IsFinite(d)) { value = (long)d; return true; }
+        return v.TryGetValue<string>(out var s) && long.TryParse(s, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out value);
     }
 
     /// <summary>biz API 请求：成功码是 {缺省, 0, 200, "0", "200"}（比换码那套的"非 0 即失败"宽），返回信封里的 <c>data</c>。</summary>

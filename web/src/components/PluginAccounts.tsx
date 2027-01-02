@@ -21,7 +21,7 @@ import {
 import type { PluginAuthMethod, PluginPrompt, Provider, ProviderAccount, ProviderAccountUsage } from '../api/types';
 import { AccountUsageStats, ProviderUsageHint } from './AccountUsageStats';
 import { Alert } from './arc/alert/alert';
-import { SwitchModePicker, switchModeDetailKey } from './SubscriptionAccounts';
+import { AccountRpmControl, SwitchModePicker, switchModeDetailKey } from './SubscriptionAccounts';
 import { Badge, Button, EmptyState, Field, Input, KV, Spinner, Switch } from './ui/controls';
 import { errorText, Select, Sheet, useFeedback } from './ui/overlays';
 import { useI18n, type MessageKey } from '../i18n';
@@ -69,15 +69,31 @@ export function PluginAccounts({ provider }: { provider: Provider }) {
           <EmptyState icon={<Plug className="size-6" />} title={t('pluginAccounts.empty')} detail={t('pluginAccounts.emptyDetail')} />
         </div>
       )}
-      {accounts.data && accounts.data.length > 1 && policy.data && (
+      {accounts.data && accounts.data.length > 0 && policy.data && (
         <div className="flex flex-wrap items-center gap-3 px-1">
           <p className="min-w-0 flex-1 text-[12px] text-[var(--text-secondary)]">
-            {t(switchModeDetailKey(policy.data.switchMode))}
+            {accounts.data.length > 1
+              ? t(switchModeDetailKey(policy.data.switchMode))
+              : (policy.data.accountRpmLimit ?? 0) > 0
+                ? t('providers.subscription.policy.rpmLimitDetail', { n: policy.data.accountRpmLimit ?? 0 })
+                : t('providers.subscription.policy.rpmUnlimitedDetail')}
           </p>
-          <SwitchModePicker
-            policy={policy.data}
-            onChange={(switchMode) => updatePolicy.mutate({ switchMode }, { onError: (e) => toast(errorText(e), 'error') })}
+          <AccountRpmControl
+            value={policy.data.accountRpmLimit ?? 0}
+            pending={updatePolicy.isPending}
+            onSave={(accountRpmLimit) =>
+              updatePolicy.mutate(
+                { accountRpmLimit },
+                { onSuccess: () => toast(t('providers.subscription.policy.rpmSaved'), 'success'), onError: (e) => toast(errorText(e), 'error') },
+              )
+            }
           />
+          {accounts.data.length > 1 && (
+            <SwitchModePicker
+              policy={policy.data}
+              onChange={(switchMode) => updatePolicy.mutate({ switchMode }, { onError: (e) => toast(errorText(e), 'error') })}
+            />
+          )}
         </div>
       )}
       {accounts.data && accounts.data.length > 0 && (

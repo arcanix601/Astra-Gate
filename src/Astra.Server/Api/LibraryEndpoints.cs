@@ -1,4 +1,4 @@
-using Astra.Gateway.Http;
+using Astra.Server.Security;
 
 namespace Astra.Server.Api;
 
@@ -12,7 +12,7 @@ public static class LibraryEndpoints
     {
         var group = app.MapGroup("/api/library/skills").AddEndpointFilter<AdminApiErrorFilter>();
         group.MapGet("", async (HttpContext ctx, LibraryService lib, CancellationToken ct) =>
-            Results.Ok(await lib.StateAsync(RequestOrigin.IsLocal(ctx), ct)));
+            Results.Ok(await lib.StateAsync(HostAdminOrigin.IsAllowed(ctx), ct)));
         group.MapPost("/migrate/preview", async (SkillMigratePreviewRequestDto body, LibraryService lib, CancellationToken ct) =>
             Results.Ok(await lib.MigratePreviewAsync(body.Names, ct)));
         group.MapPost("/migrate", async (SkillMigrateRequestDto body, LibraryService lib, CancellationToken ct) =>
@@ -83,6 +83,6 @@ public static class LibraryEndpoints
 
     private static void RequireLocal(HttpContext ctx, string message = "Skills can only be installed on this machine")
     {
-        if (!RequestOrigin.IsLocal(ctx)) throw new AdminApiException(403, message);
+        if (!HostAdminOrigin.IsAllowed(ctx)) throw new AdminApiException(403, message);
     }
 }

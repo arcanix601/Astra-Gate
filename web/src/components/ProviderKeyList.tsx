@@ -16,7 +16,7 @@ import type { ApiProtocol, Provider, ProviderAccount, ProviderAccountUsage } fro
 import { Alert } from './arc/alert/alert';
 import { Badge, Button, Dot, Field, Group, Input, NumberInput, Switch, TextArea } from './ui/controls';
 import { errorText, Select, Sheet, useFeedback } from './ui/overlays';
-import { SwitchModePicker } from './SubscriptionAccounts';
+import { AccountRpmControl, MAX_ACCOUNT_RPM, SwitchModePicker } from './SubscriptionAccounts';
 import { useI18n, type MessageKey } from '../i18n';
 import { formatDateTime, formatTokens, formatUsd, usdFromNanos } from '../lib/format';
 
@@ -91,7 +91,7 @@ export function ProviderKeyList({ provider }: { provider: Provider }) {
             </Button>
           </div>
         </Group>
-        <KeySheet provider={provider} editing={editing} onClose={() => setEditing(null)} />
+        <KeySheet provider={provider} defaultRpm={policy.data?.accountRpmLimit ?? 0} editing={editing} onClose={() => setEditing(null)} />
       </>
     );
   }
@@ -107,10 +107,22 @@ export function ProviderKeyList({ provider }: { provider: Provider }) {
       >
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
           {policy.data ? (
-            <SwitchModePicker
-              policy={policy.data}
-              onChange={(switchMode) => updatePolicy.mutate({ switchMode }, { onError })}
-            />
+            <div className="flex flex-wrap items-center gap-3">
+              <SwitchModePicker
+                policy={policy.data}
+                onChange={(switchMode) => updatePolicy.mutate({ switchMode }, { onError })}
+              />
+              <AccountRpmControl
+                value={policy.data.accountRpmLimit ?? 0}
+                pending={updatePolicy.isPending}
+                onSave={(accountRpmLimit) =>
+                  updatePolicy.mutate(
+                    { accountRpmLimit },
+                    { onSuccess: () => toast(t('providers.subscription.policy.rpmSaved'), 'success'), onError },
+                  )
+                }
+              />
+            </div>
           ) : (
             <span />
           )}
@@ -136,7 +148,7 @@ export function ProviderKeyList({ provider }: { provider: Provider }) {
           />
         ))}
       </Group>
-      <KeySheet provider={provider} editing={editing} onClose={() => setEditing(null)} />
+      <KeySheet provider={provider} defaultRpm={policy.data?.accountRpmLimit ?? 0} editing={editing} onClose={() => setEditing(null)} />
     </>
   );
 }
@@ -167,6 +179,9 @@ function KeyRow({
           {k.isCurrent && manual && <Badge tone="accent">{t('providers.keys.current')}</Badge>}
           {k.protocol && <Badge>{PROTOCOL_LABEL[k.protocol]}</Badge>}
           {weight > 1 && <Badge title={t('providers.keys.weightHint')}>×{weight}</Badge>}
+          {k.rpmLimit !== undefined && k.rpmLimit !== null && (
+            <Badge>{k.rpmLimit > 0 ? t('providers.keys.rpmBadge', { n: k.rpmLimit }) : t('providers.keys.rpmUnlimitedBadge')}</Badge>
+          )}
           {k.httpProxy && <Badge>{t('providers.keys.proxyBadge')}</Badge>}
         </div>
         <div className="mt-0.5 flex flex-wrap items-center gap-x-3 text-[11px] text-[var(--text-muted)]">
@@ -200,8 +215,8 @@ function KeyRow({
   );
 }
 
-/** Add (editing === 'new') or change one key: name, secret, protocol, weight, proxy, note. */
-function KeySheet({ provider, editing, onClose }: { provider: Provider; editing: ProviderAccount | 'new' | null; onClose: () => void }) {
+/** Add (editing === 'new') or change one key: name, secret, protocol, weight, RPM, proxy, note. */
+function KeySheet({ provider, defaultRpm = 0, editing, onClose }: { provider: Provider; defaultRpm?: number; editing: ProviderAccount | 'new' | null; onClose: () => void }) {
   const { t } = useI18n();
   return (
     <Sheet
@@ -209,12 +224,12 @@ function KeySheet({ provider, editing, onClose }: { provider: Provider; editing:
       onOpenChange={(open) => !open && onClose()}
       title={t(editing === 'new' ? 'providers.keys.addTitle' : 'providers.keys.editTitle')}
     >
-      {editing !== null && <KeyForm key={editing === 'new' ? 'new' : editing.id} provider={provider} editing={editing} onClose={onClose} />}
+      {editing !== null && <KeyForm key={editing === 'new' ? 'new' : editing.id} provider={provider} defaultRpm={defaultRpm} editing={editing} onClose={onClose} />}
     </Sheet>
   );
 }
 
-function KeyForm({ provider, editing, onClose }: { provider: Provider; editing: ProviderAccount | 'new'; onClose: () => void }) {
+function KeyForm({ provider, defaultRpm, editing, onClose }: { provider: Provider; defaultRpm: number; editing: ProviderAccount | 'new'; onClose: () => void }) {
   const { t } = useI18n();
   const { toast } = useFeedback();
   const add = useAddProviderKey(provider.id);
@@ -224,10 +239,13 @@ function KeyForm({ provider, editing, onClose }: { provider: Provider; editing: 
   const [secret, setSecret] = useState('');
   const [protocol, setProtocol] = useState<ApiProtocol | ''>(existing?.protocol ?? '');
   const [weight, setWeight] = useState<number | null>(existing?.weight ?? 1);
+  const [rpmLimit, setRpmLimit] = useState<number | null>(existing?.rpmLimit ?? null);
   const [proxy, setProxy] = useState(existing?.httpProxy ?? '');
   const [notes, setNotes] = useState(existing?.notes ?? '');
   const weightOk = weight === null || (Number.isInteger(weight) && weight >= 1 && weight <= MAX_KEY_WEIGHT);
-  const canSave = weightOk && (existing !== null || secret.trim().length > 0);
+  const rpmOk = rpmLimit === null || (Number.isInteger(rpmLimit) && rpmLimit >= 0 && rpmLimit <= MAX_ACCOUNT_RPM);
+  const rpmFallback = defaultRpm > 0 ? `${defaultRpm} RPM` : t('providers.subscription.policy.rpmUnlimited');
+  const canSave = weightOk && rpmOk && (existing !== null || secret.trim().length > 0);
   const pending = add.isPending || patch.isPending;
   const protocols = provider.endpoints.map((e) => e.protocol);
 
@@ -240,6 +258,7 @@ function KeyForm({ provider, editing, onClose }: { provider: Provider; editing: 
           ...(name.trim() ? { name: name.trim() } : {}),
           ...(protocol ? { protocol } : {}),
           ...(weight && weight > 1 ? { weight } : {}),
+          ...(rpmLimit !== null ? { rpmLimit } : {}),
           ...(proxy.trim() ? { httpProxy: proxy.trim() } : {}),
           ...(notes.trim() ? { notes: notes.trim() } : {}),
         },
@@ -253,6 +272,7 @@ function KeyForm({ provider, editing, onClose }: { provider: Provider; editing: 
           ...(secret.trim() ? { key: secret.trim() } : {}),
           protocol,
           weight: weight ?? 1,
+          ...(rpmLimit === null ? { clearRpmLimit: true } : { rpmLimit }),
           httpProxy: proxy.trim(),
           notes: notes.trim(),
         },
@@ -288,6 +308,9 @@ function KeyForm({ provider, editing, onClose }: { provider: Provider; editing: 
       </Field>
       <Field label={t('providers.keys.weight')} hint={t('providers.keys.weightHint')} error={weightOk ? undefined : t('providers.keys.weightInvalid')}>
         <NumberInput value={weight} min={1} step={1} onChange={setWeight} className="w-28" />
+      </Field>
+      <Field label={t('providers.keys.rpm')} hint={t('providers.keys.rpmHint', { fallback: rpmFallback })} error={rpmOk ? undefined : t('providers.subscription.policy.rpmInvalid')}>
+        <NumberInput value={rpmLimit} min={0} step={1} placeholder={rpmFallback} onChange={setRpmLimit} className="w-36" />
       </Field>
       <Field label={t('providers.keys.proxy')} hint={t('providers.keys.proxyHint')}>
         <Input mono value={proxy} placeholder="http://127.0.0.1:7890" spellCheck={false} onChange={(e) => setProxy(e.target.value)} />

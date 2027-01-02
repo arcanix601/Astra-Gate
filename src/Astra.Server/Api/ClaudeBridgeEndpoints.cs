@@ -1,5 +1,5 @@
 using Astra.Api.Contracts;
-using Astra.Gateway.Http;
+using Astra.Server.Security;
 
 namespace Astra.Server.Api;
 
@@ -48,7 +48,7 @@ public static class ClaudeBridgeEndpoints
 
     private static void RequireLocal(HttpContext ctx)
     {
-        if (!RequestOrigin.IsLocal(ctx))
+        if (!HostAdminOrigin.IsAllowed(ctx))
             throw new AdminApiException(403, "The claude program, its sign-in directory and its accounts can only be set on the machine running Astra");
     }
 }

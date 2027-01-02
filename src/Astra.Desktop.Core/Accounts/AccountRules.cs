@@ -48,6 +48,38 @@ public enum TextTone
 /// </summary>
 public static partial class AccountRules
 {
+    /// <summary>Largest configurable per-account RPM limit (matches server <c>ProviderAccount.MaxRpmLimit</c>).</summary>
+    public const int MaxRpmLimit = 100_000;
+
+    /// <summary>Human text of a provider's default per-account RPM limit ("50 RPM" or "Unlimited").</summary>
+    public static string RpmFallbackText(int defaultRpm) =>
+        defaultRpm > 0 ? $"{defaultRpm} RPM" : Loc.T("providers.subscription.policy.rpmUnlimited");
+
+    /// <summary>Sentence describing a provider's default per-account RPM cap.</summary>
+    public static string RpmLimitDetail(int rpm) =>
+        rpm > 0
+            ? Loc.T("providers.subscription.policy.rpmLimitDetail", ("n", rpm))
+            : Loc.T("providers.subscription.policy.rpmUnlimitedDetail");
+
+    /// <summary>Parses a per-account RPM input: blank = null (inherit provider default), 0..MaxRpmLimit = explicit override.</summary>
+    public static bool TryParseRpm(string? text, out int? value)
+    {
+        var trimmed = (text ?? "").Trim();
+        if (trimmed.Length == 0)
+        {
+            value = null;
+            return true;
+        }
+        if (int.TryParse(trimmed, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n)
+            && n >= 0 && n <= MaxRpmLimit)
+        {
+            value = n;
+            return true;
+        }
+        value = null;
+        return false;
+    }
+
     /// <summary>Web <c>accountState</c>.</summary>
     public static AccountState StateOf(ProviderAccountDto a, DateTimeOffset now)
     {

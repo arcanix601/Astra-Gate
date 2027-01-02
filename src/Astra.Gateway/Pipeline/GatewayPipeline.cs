@@ -1040,7 +1040,8 @@ public sealed partial class GatewayPipeline(
                 // One upstream.attempt span per send (.plan/observability.md §2.3); a retry ends it and starts the next.
                 var attempt = StartAttempt();
                 IReadOnlyList<ProviderAccount> pickFrom = [];
-                if (balanced || keyPool)
+                int? RpmOf(ProviderAccount a) => SubscriptionSupport.EffectiveRpmLimit(provider, a);
+                if (subscription)
                 {
                     var listed = await auth.ListAccountsAsync(provider.Id, ct);
                     pickFrom = listed;
@@ -1054,23 +1055,47 @@ public sealed partial class GatewayPipeline(
                             throw new GatewayException(401, "authentication_error", $"提供商 {provider.Name} 没有可用于 {endpoint.Protocol.ToId()} 协议的 API 密钥。");
                     }
                 }
-                if (balanced)
+                if (pickFrom.Count > 0)
                 {
-                    // Pick (and hold an in-flight slot on) the account for this attempt; accounts that already failed
-                    // this request are excluded. No usable account → the plain selection below reports it.
-                    lease?.Dispose();
-                    lease = images
-                        ? scheduler.PickForImages(provider.Id, pickFrom, tried)
-                        : scheduler.Pick(provider.Id, pickFrom, stickyKey, tried, switchMode);
-                    if (lease is not null)
+                    if (balanced)
                     {
-                        accountId = lease.AccountId;
-                        // Quota-aware modes and image rotation say why this account stood first.
-                        if (lease.Reason is not null) attempt.Set("astra.account.pick", lease.Reason);
+                        // Pick (and hold an in-flight slot on) the account for this attempt; accounts that already failed
+                        // this request or hit their RPM limit are excluded. No usable account → the plain selection below reports it.
+                        lease?.Dispose();
+                        var pick = images
+                            ? scheduler.PickForImagesWithRpm(provider.Id, pickFrom, tried, RpmOf)
+                            : scheduler.PickWithRpm(provider.Id, pickFrom, stickyKey, tried, switchMode, RpmOf);
+                        if (pick.RpmLimited)
+                            throw AccountRpmExceeded(provider, null, pick.RpmLimit, pick.RpmRetryAfter!.Value, attempt);
+                        lease = pick.Lease;
+                        if (lease is not null)
+                        {
+                            accountId = lease.AccountId;
+                            // Quota-aware modes and image rotation say why this account stood first.
+                            if (lease.Reason is not null) attempt.Set("astra.account.pick", lease.Reason);
+                        }
+                    }
+                    else if (failover && route.AccountId is null)
+                    {
+                        var slot = scheduler.TakeFailover(pickFrom, accountId, tried, RpmOf);
+                        if (slot.RpmLimited)
+                            throw AccountRpmExceeded(provider, null, slot.RpmLimit, slot.RpmRetryAfter!.Value, attempt);
+                        if (slot.AccountId is not null) accountId = slot.AccountId;
+                    }
+                    else
+                    {
+                        var now = DateTimeOffset.UtcNow;
+                        var selected = SubscriptionSupport.SelectAccount(pickFrom, accountId, now);
+                        if (selected is not null)
+                        {
+                            accountId = selected.Id;
+                            if (SubscriptionSupport.IsUsable(selected, now)
+                                && RpmOf(selected) is { } cap
+                                && !scheduler.TryTakeRpmSlot(selected.Id, cap, out var wait))
+                                throw AccountRpmExceeded(provider, selected, cap, wait, attempt);
+                        }
                     }
                 }
-                if (keyPool && lease is null)
-                    accountId = SubscriptionSupport.SelectAccount(pickFrom, accountId, DateTimeOffset.UtcNow)?.Id ?? accountId;
                 UpstreamAuth credentials;
                 var credentialsStart = Stopwatch.GetTimestamp();
                 try
@@ -1250,7 +1275,7 @@ public sealed partial class GatewayPipeline(
                         var eligible = keyPool
                             ? latest.Where(a => a.Kind == AccountKinds.ApiKey && a.KeyServes(endpoint.Protocol)).ToList()
                             : latest;
-                        if (scheduler.HasImageCandidate(eligible, tried))
+                        if (scheduler.HasImageCandidate(eligible, tried, RpmOf))
                         {
                             logger.LogInformation("Provider {Provider}: image account {From} rate-limited until {Until:yyyy-MM-dd HH:mm} UTC; rotating",
                                 provider.Name, limitedImage, until.UtcDateTime);
@@ -1311,6 +1336,24 @@ public sealed partial class GatewayPipeline(
             }
             capture?.Set(BodyStore.UpstreamResponse, text);
             return true;
+        }
+
+        static GatewayException AccountRpmExceeded(Provider target, ProviderAccount? account, int? limit, TimeSpan wait, TraceSpanBuilder span)
+        {
+            var retrySec = (int)Math.Max(1, Math.Ceiling(wait.TotalSeconds));
+            span.Set("astra.account.id", account?.Id)
+                .Set("http.response.status_code", 429)
+                .Error(ProviderFailover.AccountRpmLimitType);
+            var message = account is not null
+                ? $"提供商 {target.Name} 的账号「{account.DisplayName}」已达到每分钟 {limit} 次请求上限，请在 {retrySec} 秒后重试。"
+                : $"提供商 {target.Name} 的所有可用账号均已达到每分钟请求上限"
+                  + (limit is { } cap ? $"（{cap} RPM）" : "")
+                  + $"，请在 {retrySec} 秒后重试。";
+            return new GatewayException(429, "rate_limit_error", message)
+            {
+                RecordErrorType = ProviderFailover.AccountRpmLimitType,
+                RetryAfterSeconds = retrySec,
+            };
         }
 
         // The client gets a 400: the upstream refused the request's reasoning, whether or not the gateway already dropped it once.

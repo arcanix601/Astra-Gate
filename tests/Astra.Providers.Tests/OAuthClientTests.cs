@@ -11,17 +11,21 @@ public class OAuthClientTests
 {
     private sealed class StubHandler : HttpMessageHandler
     {
-        private readonly Func<HttpRequestMessage, string> _respond;
-        private readonly HttpStatusCode _status;
+        private readonly Func<HttpRequestMessage, (HttpStatusCode Status, string Body)> _respond;
         public List<(string Url, string Body, IReadOnlyDictionary<string, string> Headers)> Requests { get; } = [];
+        public List<HttpMethod> Methods { get; } = [];
 
         /// <summary>Media type of each request body, in order (JSON vs form matters for the Claude endpoints).</summary>
         public List<string?> ContentTypes { get; } = [];
 
         public StubHandler(Func<HttpRequestMessage, string> respond, HttpStatusCode status = HttpStatusCode.OK)
         {
+            _respond = r => (status, respond(r));
+        }
+
+        public StubHandler(Func<HttpRequestMessage, (HttpStatusCode Status, string Body)> respond)
+        {
             _respond = respond;
-            _status = status;
         }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -30,10 +34,12 @@ public class OAuthClientTests
             var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var (name, values) in request.Headers) headers[name] = string.Join(",", values);
             Requests.Add((request.RequestUri!.ToString(), body, headers));
+            Methods.Add(request.Method);
             ContentTypes.Add(request.Content?.Headers.ContentType?.MediaType);
-            return new HttpResponseMessage(_status)
+            var (status, reply) = _respond(request);
+            return new HttpResponseMessage(status)
             {
-                Content = new StringContent(_respond(request), Encoding.UTF8, "application/json"),
+                Content = new StringContent(reply, Encoding.UTF8, "application/json"),
             };
         }
     }
@@ -534,8 +540,8 @@ public class OAuthClientTests
         Assert.Equal(4, handler.Requests.Count);
         // 挑的是名字含「默认机构」/「默认项目」的那条，而不是第 0 条
         Assert.Contains("/organization/org-1/projects/proj-1/api_keys", handler.Requests[1].Url);
-        // 创建 key 的 body 只有 name；鉴权头是裸 OAuth token（无 Bearer）
-        Assert.Equal("""{"name":"zcode-api-key"}""", handler.Requests[2].Body);
+        // 创建 key 的 body 含 name 与 Coding Plan usageScene=1；鉴权头是裸 OAuth token（无 Bearer）
+        Assert.Equal("""{"name":"zcode-api-key","usageScene":1}""", handler.Requests[2].Body);
         foreach (var request in handler.Requests)
             Assert.Equal("oauth-token", request.Headers["Authorization"]);
     }
@@ -556,6 +562,35 @@ public class OAuthClientTests
 
         Assert.Equal("key-9", credential); // 已存在就不再创建；copy 失败退回只有 id 的 key
         Assert.DoesNotContain(handler.Requests, r => r.Body.Contains("zcode-api-key"));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, """{"code":404,"msg":"接口不存在: /v1/organization/org-1/projects/proj-1/api_keys/copy/key-9"}""")]
+    [InlineData(HttpStatusCode.Forbidden, """{"code":403,"msg":"请求地址不允许访问"}""")]
+    [InlineData(HttpStatusCode.OK, """{"code":404,"msg":"接口不存在"}""")]
+    public async Task BigModel_Falls_Back_To_Project_Access_Token_When_Copy_Is_Unserved(HttpStatusCode copyStatus, string copyBody)
+    {
+        var expUnix = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
+        var handler = new StubHandler(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/api/biz/customer/getCustomerInfo" => (HttpStatusCode.OK, CustomerInfo),
+            "/api/biz/v1/organization/org-1/projects/proj-1/api_keys" =>
+                (HttpStatusCode.OK, """{"code":200,"data":[{"name":"zcode-api-key","apiKey":"key-9"}]}"""),
+            "/api/biz/v1/organization/org-1/projects/proj-1/api_keys/copy/key-9" => (copyStatus, copyBody),
+            "/api/biz/v1/organization/org-1/projects/proj-1/api_keys/key-9/access_tokens" =>
+                (HttpStatusCode.OK, $$$"""{"code":200,"data":{"accessToken":"pat-xyz","expiresAt":{{{expUnix}}},"expiresIn":3600,"enable":true}}"""),
+            _ => (HttpStatusCode.NotFound, """{"code":404,"msg":"unexpected"}"""),
+        });
+        var client = new OAuthClient(new StubFactory(handler));
+
+        var cred = await client.ZcodeApiCredentialWithExpiryAsync(BigModelConfig, "oauth-token");
+
+        Assert.Equal("pat-xyz", cred.Token);
+        Assert.NotNull(cred.ExpiresAt);
+        var mint = handler.Requests.Last();
+        Assert.Equal(HttpMethod.Post, handler.Methods.Last());
+        Assert.Equal("Bearer oauth-token", mint.Headers["Authorization"]);
+        Assert.Contains("\"clientType\":\"zcode\"", mint.Body);
     }
 
     [Fact]

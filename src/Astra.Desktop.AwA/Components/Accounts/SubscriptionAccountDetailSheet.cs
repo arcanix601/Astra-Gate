@@ -16,8 +16,10 @@ internal sealed partial class SubscriptionAccountDetailSheet : View
     private int _index;
     private string? _name;
     private string? _proxy;
+    private string? _rpm;
     private string? _savedName;
     private string? _savedProxy;
+    private int? _savedRpm;
     private string? _saving;
 
     public SubscriptionAccountsModel Model { get; set; } = null!;
@@ -33,12 +35,14 @@ internal sealed partial class SubscriptionAccountDetailSheet : View
     {
         Use(Model.Accounts);
         Use(Model.Usage);
+        Use(Model.Policy);
         if (Model.Detail is { } current)
         {
             var fresh = current.Id != _account?.Id;
             if (fresh || current.DisplayName != _savedName) _name = current.DisplayName;
             if (fresh || current.HttpProxy != _savedProxy) _proxy = current.HttpProxy;
-            (_account, _index, _savedName, _savedProxy) = (current, Model.DetailIndex, current.DisplayName, current.HttpProxy);
+            if (fresh || current.RpmLimit != _savedRpm) _rpm = current.RpmLimit?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "";
+            (_account, _index, _savedName, _savedProxy, _savedRpm) = (current, Model.DetailIndex, current.DisplayName, current.HttpProxy, current.RpmLimit);
         }
         if (_account is not { } a) return new Sheet { Width = 520 };
         var state = AccountRules.StateOf(a, Model.Now);
@@ -76,12 +80,16 @@ internal sealed partial class SubscriptionAccountDetailSheet : View
     private Node Identity(ProviderAccountDto a)
     {
         var fallback = string.IsNullOrEmpty(Model.Provider.HttpProxy) ? Loc.T("providers.accounts.proxyFallbackSystem") : Model.Provider.HttpProxy;
+        var rpmFallback = AccountRules.RpmFallbackText(Model.Policy.Data?.AccountRpmLimit ?? 0);
         var name = (_name ?? "").Trim();
+        var rpmOk = AccountRules.TryParseRpm(_rpm, out var parsedRpm);
         return Ui.Stack(8,
             AccountsUi.Heading(Loc.T("providers.accounts.detail.identity")),
             Line("providers.accounts.detail.name", _name, v => _name = v, null, false, name.Length > 0 && name != a.DisplayName, "name", () => Model.RenameAsync(a, _name ?? "")),
             Line("providers.accounts.detail.proxy", _proxy, v => _proxy = v, fallback, true, (_proxy ?? "").Trim() != (a.HttpProxy ?? ""), "proxy", () => Model.SaveProxyAsync(a, _proxy ?? "")),
-            AccountsUi.Note(Loc.T("providers.accounts.detail.proxyHint", ("fallback", fallback))));
+            AccountsUi.Note(Loc.T("providers.accounts.detail.proxyHint", ("fallback", fallback))),
+            Line("providers.accounts.detail.rpm", _rpm, v => _rpm = v, Loc.T("providers.accounts.detail.rpmPlaceholder", ("fallback", rpmFallback)), false, rpmOk && parsedRpm != a.RpmLimit, "rpm", () => Model.SaveRpmLimitAsync(a, parsedRpm)),
+            AccountsUi.Note(rpmOk ? Loc.T("providers.accounts.detail.rpmHint", ("fallback", rpmFallback)) : Loc.T("providers.subscription.policy.rpmInvalid")));
     }
 
     // A labelled box with its own save button, enabled while the text differs from what is saved.

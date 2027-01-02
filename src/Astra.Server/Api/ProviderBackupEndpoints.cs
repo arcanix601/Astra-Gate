@@ -1,5 +1,5 @@
 using System.Text.Json.Nodes;
-using Astra.Gateway.Http;
+using Astra.Server.Security;
 
 namespace Astra.Server.Api;
 
@@ -12,7 +12,7 @@ public static class ProviderBackupEndpoints
     public static void MapBackupEndpoints(this RouteGroupBuilder group)
     {
         group.MapPost("/backup/export", async (HttpContext ctx, JsonObject body, ProviderBackupService backup, CancellationToken ct) =>
-            Results.Ok(await backup.ExportAsync(body, RequestOrigin.IsLocal(ctx), ct)));
+            Results.Ok(await backup.ExportAsync(body, HostAdminOrigin.IsAllowed(ctx), ct)));
         group.MapPost("/backup/preview", async (JsonObject body, ProviderBackupService backup, CancellationToken ct) =>
             Results.Ok(await backup.PreviewAsync(body, ct)));
         group.MapPost("/backup/import", async (JsonObject body, ProviderBackupService backup, CancellationToken ct) =>
