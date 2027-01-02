@@ -6,6 +6,17 @@
 
 ## [Unreleased]
 
+## [0.15.17] - 2027-01-02
+
+### 新增
+
+- **订阅账号默认每账号 50 RPM 限速与自定义配额**：GitHub Copilot、Claude、Codex、Grok、Kimi、ZCode、BigModel 等所有 OAuth 订阅账号现在默认按每账号 50 次/分钟（RPM）限速，插件账号与多密钥池默认不限速（`0`）并支持手动设置。可在 Web 控制台与桌面端（Avalonia / AwAUI）的**提供商详情 → 账号 / 密钥**中调整提供商默认 RPM 上限或为单个账号单独覆盖。多账号调度模式（故障切换、均衡、智能、按节奏、最少使用）下达到上限的账号会自动跳过并分流到仍有余量的账号；全部可用账号（或手动固定账号）均达到上限时，网关会直接返回 `429` 与 `Retry-After` 响应头，并在提供商池、多提供商绑定与路由分组中自动切换至下一个提供商。
+- **Docker 容器兼容本机宿主管理与 Skill 桥接**：新增 `ASTRA_ALLOW_HOST_ADMIN=true` 环境变量，在 Docker 容器中登录后允许经本机或局域网（不含 Cloudflare Tunnel 远程访问）使用 Skill、资源库、内置工具、客户端 / 本机 / 网关 MCP、Claude 桥接、备份同步与 v2 插件调试等本机管理功能，同时保持登录会话与网关令牌校验不变；新增 `ASTRA_HOST_HOME` 与 `ASTRA_HOST_OS` 以对齐宿主机路径与系统，并在容器/宿主桥接模式下自动改用托管副本（及路由器的相对 `.skills/` 路径）放置 Skill，避免跨容器软链接失效。（[#72](https://github.com/239573049/Astra-Gate/issues/72)）
+
+### 修复
+
+- **ZCode / BigModel 订阅登录因接口下线报错**：当上游 `GET /api_keys/copy/{id}` 返回 403 或 404 时，内建 BigModel / ZCode 订阅登录与令牌刷新现在会在创建密钥时携带 `usageScene: 1`，并自动回退到 `POST /api_keys/{id}/access_tokens` 签发项目访问令牌且按真实过期时间续期。（[#68](https://github.com/239573049/Astra-Gate/issues/68)）
+
 ## [0.15.16] - 2026-12-30
 
 ### 新增
